@@ -59,7 +59,7 @@ applyLayout(false);
 const DEG = Math.PI / 180;
 const DOUYIN = '20989472016';   // the author's Douyin account, shown on the menu and setup pages
 
-const COLORS = { 1: [0, 100, 0], 2: [100, 0, 0], 3: [0, 0, 100], 4: [100, 70, 0], 5: [60, 0, 80], 6: [0, 62, 62], 7: [55, 35, 15] };  // seat colours in percent (R, G, B)
+const COLORS = { 1: [0, 100, 0], 2: [100, 0, 0], 3: [0, 0, 100], 4: [100, 70, 0], 5: [60, 0, 80], 6: [0, 62, 62], 7: [55, 35, 15], 8: [45, 45, 45] };  // seat colours in percent (R, G, B)
 // how a human drives: each human seat picks one of these on the setup page. Seats 1–4 can be human,
 // seats 5–7 are AI-only.
 const SCHEMES = {
@@ -73,8 +73,8 @@ const NO_KEYS = { up: false, down: false, left: false, right: false, fire: false
 const SEAT_SCHEME = { 1: 'arrows', 2: 'wasd', 3: 'numpad', 4: 'ijkl' };
 const humanSeat = id => !!SEAT_SCHEME[id];
 const schemeChoices = id => [...new Set(['arrows', 'wasd', 'mouse', SEAT_SCHEME[id]])];
-const MAX_PLAYERS = 7;
-const SLOTS = [1, 2, 3, 4, 5, 6, 7];
+const MAX_PLAYERS = 8;
+const SLOTS = [1, 2, 3, 4, 5, 6, 7, 8];
 const perSlot = v => Object.fromEntries(SLOTS.map(i => [i, typeof v === 'function' ? v(i) : v]));
 // powerup index → weapon; index 0 (Laser) is never spawned
 const POWERUP_WEAPON = ['Laser', 'FragBomb', 'GatlingGun', 'HomingMissile', 'DeathRay', 'Mines', 'RCMissile', 'WallBreaker', 'Tribullet'];
@@ -1433,7 +1433,10 @@ function renderBoard() {
     ctx.restore();
   }
   ctx.fillStyle = '#1e1e1e';
-  for (const bl of R.bullets) disc(bl.x, bl.y, bl.r);
+  // drawn smaller than the hit circle (r), the same visible size as before: the round shot shows 60 %
+  // of its hit diameter (4.2 px for r 3.5), the frag bomb 80 %, Gatling rounds 50 %
+  const BULLET_LOOK = { med: 0.6, ai: 0.6, small: 0.5, large: 0.8 };
+  for (const bl of R.bullets) disc(bl.x, bl.y, bl.r * (BULLET_LOOK[bl.kind] || 0.6));
   for (const m of R.missiles) drawMissile(m);
   for (const t of R.tanks) if (t.alive) drawTank(t);
   for (const sg of R.rays) {
@@ -1515,14 +1518,14 @@ function renderScorePanel() {
   const ly = y + h + 26;
   uiText('LAST GAMES', x + 12, ly, 11, MUTED, 'left', 'alphabetic', 'bold');
   const aiTanks = G.showDecisions ? R.tanks.filter(t => t.ctrl) : [];
-  G.history.slice(0, aiTanks.length ? 4 : 9).forEach((g, i) => {
+  G.history.slice(0, aiTanks.length > 6 ? 2 : aiTanks.length ? 4 : 9).forEach((g, i) => {
     const yy = ly + 22 + i * 20;
     uiText(`#${g.round}`, x + 12, yy, 12, MUTED);
     if (g.winner) uiText(`${G.names[g.winner]} won`, x + 52, yy, 12, nameColor(playerColor(g.winner)), 'left', 'alphabetic', '600');
     else uiText('draw — no survivor', x + 52, yy, 12, MUTED);
     uiText(fmtTime(g.time || 0), x + w - 14, yy, 11, MUTED, 'right');
   });
-  if (aiTanks.length) renderDecisions(x, ly + 22 + 4 * 20 + 14, w, aiTanks);
+  if (aiTanks.length) renderDecisions(x, ly + 22 + (aiTanks.length > 6 ? 2 : 4) * 20 + 14, w, aiTanks);
 }
 
 // what an AI is doing this frame, in words (decisions panel and the wide layout's score rows)
@@ -1562,9 +1565,12 @@ function renderDecisions(x, y, w, tanks) {
       cx += bw + 3;
     }
     // second line: action in words, fire presses, timing
-    uiText(actionText(t), x + 12, ry + 32, 10, INK);
-    const ms = c.ms != null ? `${c.ms.toFixed(2)}ms` : '—';
-    uiText(`开火 ${c.firePresses || 0}次 · ${ms}${c.errors ? ` · 错误${c.errors}` : ''}`, x + w - 14, ry + 32, 9, MUTED, 'right');
+    // (skipped when 7–8 AIs leave too little room: then each AI gets one line, name + keys)
+    if (rowH >= 34) {
+      uiText(actionText(t), x + 12, ry + 32, 10, INK);
+      const ms = c.ms != null ? `${c.ms.toFixed(2)}ms` : '—';
+      uiText(`开火 ${c.firePresses || 0}次 · ${ms}${c.errors ? ` · 错误${c.errors}` : ''}`, x + w - 14, ry + 32, 9, MUTED, 'right');
+    }
     const st = aiNote(t);
     if (st && rowH >= 44) uiText(`💭 ${st.length > 40 ? st.slice(0, 39) + '…' : st}`, x + 12, ry + 45, 9, MUTED);
     ctx.globalAlpha = 1;
@@ -1640,7 +1646,7 @@ function renderResults() {
   ctx.restore();
 }
 
-// 1–7 Player, spread evenly
+// 1–8 Player, spread evenly
 const MENU_ITEMS = SLOTS.map((n, i) => [W * (i + 0.5) / MAX_PLAYERS, 449, n]);
 const MENU_HIT = Math.min(90, W / MAX_PLAYERS / 2 - 2);
 function renderTitle(sub) {
@@ -1650,12 +1656,13 @@ function renderTitle(sub) {
 function renderMenu() {
   renderTitle('大模型坦克擂台 · 每辆坦克都由一个大模型写的 AI 驾驶');
   const cols = contestants().map(n => AI_TANK_COLOR[n]).filter(Boolean);
-  for (let i = 0; i < 7; i++) {
-    ctx.save(); ctx.translate(W / 2 + (i - 3) * 105, 310); ctx.scale(2.3, 2.3); ctx.rotate((-90 + (i - 3) * 9) * DEG);
+  for (let i = 0; i < MAX_PLAYERS; i++) {
+    const k = i - (MAX_PLAYERS - 1) / 2;
+    ctx.save(); ctx.translate(W / 2 + k * 100, 310); ctx.scale(2.2, 2.2); ctx.rotate((-90 + k * 8) * DEG);
     drawTankBody(cols[i] || COLORS[i + 1], 'Default', 0);
     ctx.restore();
   }
-  MENU_ITEMS.forEach(([x, y, n], i) => text(`${n} Player`, x, y, G.menuSel === i ? 34 : 29, 'rgb(60,60,60)', 'center', 'middle'));
+  MENU_ITEMS.forEach(([x, y, n], i) => text(`${n} Player`, x, y, G.menuSel === i ? 26 : 22, 'rgb(60,60,60)', 'center', 'middle'));
   text('比赛结果只反映这些 AI 在本游戏里的表现，不代表大语言模型综合能力。', W / 2, 600, 10, 'rgb(110,110,110)', 'center');
   text(`作者抖音号：${DOUYIN}`, W / 2, 622, 11, 'rgb(90,90,90)', 'center');
 }
@@ -1702,7 +1709,7 @@ function controlsLayout(mode) {
   return controlsLayout[mode];
 }
 // contestant AIs in seat order (chaser, the example bot, only fills in when there are too few)
-const CONTEST_ORDER = ['claude', 'chatgpt', 'gemini', 'deepseek', 'doubao', 'grok', 'sonnet5.5'];
+const CONTEST_ORDER = ['claude', 'chatgpt', 'gemini', 'deepseek', 'doubao', 'grok', 'sonnet5.5', 'qwen'];
 const contestants = () => {
   const n = aiNames().filter(a => a !== 'chaser');
   const rank = a => (CONTEST_ORDER.includes(a) ? CONTEST_ORDER.indexOf(a) : 99);
@@ -1723,7 +1730,7 @@ function aiLineup(n) {
 }
 const isAISlot = id => G.controllers[id] !== 'human' && !!CONTROLLERS[G.controllers[id]];
 // display names for registered AIs (the registered id stays the same for URLs and the tournament scripts)
-const AI_LABEL = { claude: 'Opus 5.5', chatgpt: '6.2 Astra', deepseek: 'DeepSeek 4.1 Pro', grok: 'Grok 4.7', 'sonnet5.5': 'Sonnet 5.5' };
+const AI_LABEL = { claude: 'Opus 5.5', chatgpt: '6.2 Astra', deepseek: 'DeepSeek 4.1 Pro', grok: 'Grok 4.7', 'sonnet5.5': 'Sonnet 5.5', qwen: 'Qwen' };
 const aiLabel = name => AI_LABEL[name] || name;
 const aiName = (name, id) => aiLabel(name);   // no seat-number suffix (removed on request)
 // default tank colour per AI, taken from each vendor's logo (UserR/G/B percent, like COLORS)
@@ -1735,6 +1742,7 @@ const AI_TANK_COLOR = {
   doubao:   [94, 31, 60],   // Doubao pink        #F04F99
   grok:     [12, 12, 12],   // Grok black         #1F1F1F
   'sonnet5.5': [91, 69, 48], // Sonnet apricot  #E8B07A (lighter than Opus so the two Anthropic tanks differ)
+  qwen:     [48, 25, 89],   // Qwen violet      #7B3FE3 (deeper than Gemini's lavender)
 };
 const sameColor = (a, b) => !!a && !!b && a.every((v, i) => Math.abs(v - b[i]) < 0.5);
 function setController(id, name) {

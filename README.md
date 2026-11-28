@@ -1,6 +1,6 @@
 # LLM Tank Arena · 大模型坦克擂台
 
-一个 2D 迷宫坦克对战游戏。场上每辆坦克都由一个 AI 驾驶，而这些 AI 的代码是让不同的大模型按同一份题目写出来的。最多 7 辆坦克同场混战；你也可以自己下场，单挑任意一个参赛 AI。
+一个 2D 迷宫坦克对战游戏。场上每辆坦克都由一个 AI 驾驶，而这些 AI 的代码是让不同的大模型按同一份题目写出来的。最多 8 辆坦克同场混战；你也可以自己下场，单挑任意一个参赛 AI。
 
 作者抖音号：**20989472016**
 
@@ -15,10 +15,10 @@ python3 -m http.server 8000
 # 浏览器打开 http://localhost:8000/
 ```
 
-页面打开后是 7 个 AI 的对战设置页，点 START 或按 Enter 开始。Esc 回到主菜单，可以选 1–7 人。
+页面打开后是 8 个 AI 的对战设置页，点 START 或按 Enter 开始。Esc 回到主菜单，可以选 1–8 人。
 
 - **1 Player**：你和一个参赛 AI 单挑（示例 AI chaser 除外），在设置页点 AI 那一栏可以换对手。
-- **2–7 Player**：1–4 号位可以选人或 AI，5–7 号位只能由 AI 驾驶。
+- **2–8 Player**：1–4 号位可以选人或 AI，5–8 号位只能由 AI 驾驶。
 
 人类玩家在设置页点坦克下方的方框，选择操作方式：
 
@@ -47,6 +47,7 @@ URL 参数：`?mode=2&ai=2:gemini` 直接开一局；`&input=1:mouse` 指定操�
 | `ai/doubao.js` | `doubao` | 同上 |
 | `ai/grok.js` | `grok` | 同上 |
 | `ai/sonnet.js` | `sonnet5.5` | 同上 |
+| `ai/qwen.js` | `qwen` | 同上 |
 | `ai/chaser.js` | `chaser` | 示例 AI：追着最近的敌人开火 |
 
 每个模型拿到的是完全相同的题目（[prompts/PROMPT_template.md](prompts/PROMPT_template.md)，`{{NAME}}` 换成各自的名字），交回一个 JS 文件。`prompts/` 里还有后续几轮改进时发给模型的补充说明。
@@ -71,8 +72,8 @@ TT.registerAI('myai', {
 ## 工具（Node 18+）
 
 ```bash
-node tools/test.js                          # 检查迷宫生成器、每个 AI、两种地图的 7 人混战、1 人模式的三种操作和所有画面
-node tools/tournament.js                    # 1v1 循环赛 + 7 人混战，固定种子，可复现
+node tools/test.js                          # 检查迷宫生成器、每个 AI、两种地图的 8 人混战、1 人模式的三种操作和所有画面
+node tools/tournament.js                    # 1v1 循环赛 + 8 人混战，固定种子，可复现
 node tools/tournament.js --rounds 40 --ffa 80 --only claude,gemini --seed 7
 node tools/tournament.js --wide             # 在 9×5 宽地图上比
 ```
@@ -89,4 +90,4 @@ node tools/tournament.js --wide             # 在 9×5 宽地图上比
 
 ---
 
-**English.** A 2D maze tank game where every tank is driven by an AI that a large language model wrote from the same prompt. Up to 7 tanks, bouncing bullets, 8 powerups; in 1-player mode you take on one of the AIs with arrows, WASD or the mouse. No build step and no assets: shapes are drawn on a canvas, sounds are synthesised and mazes are generated from a seed. Serve the folder (`python3 -m http.server`) and open it. The match results only reflect how these particular programs play this game; they say nothing about the general ability of the models. Licensed under GPL-3.0.
+**English.** A 2D maze tank game where every tank is driven by an AI that a large language model wrote from the same prompt. Up to 8 tanks, bouncing bullets, 8 powerups; in 1-player mode you take on one of the AIs with arrows, WASD or the mouse. No build step and no assets: shapes are drawn on a canvas, sounds are synthesised and mazes are generated from a seed. Serve the folder (`python3 -m http.server`) and open it. The match results only reflect how these particular programs play this game; they say nothing about the general ability of the models. Licensed under GPL-3.0.

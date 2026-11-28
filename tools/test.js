@@ -67,7 +67,7 @@ const names = Object.keys(fileOf);
 console.log(`AIs: ${names.map(n => `${n} (${fileOf[n]})`).join(', ')}`);
 
 function play(slots, seconds, wide, powerups = true) {
-  for (const id of [1, 2, 3, 4, 5, 6, 7]) G.controllers[id] = slots[id - 1] || 'human';
+  for (const id of [1, 2, 3, 4, 5, 6, 7, 8]) G.controllers[id] = slots[id - 1] || 'human';
   G.powerupsOn = powerups; G.wide = wide;
   TT.chooseMode(slots.length);
   G.matchRounds = 0;
@@ -90,14 +90,14 @@ for (const n of names.filter(n => n !== 'chaser')) {
 }
 
 // ---- 3. full house on both boards ----
-const field = names.filter(n => n !== 'chaser').slice(0, 7);
-while (field.length < 7) field.push('chaser');
+const field = names.filter(n => n !== 'chaser').slice(0, 8);
+while (field.length < 8) field.push('chaser');
 for (const wide of [false, true]) {
   warnings.length = 0;
   const r = play(field, 90, wide);
-  check(!warnings.length, `7-AI ${wide ? 'wide' : 'classic'}: ${warnings.length} errors, first: ${warnings[0]}`);
+  check(!warnings.length, `8-AI ${wide ? 'wide' : 'classic'}: ${warnings.length} errors, first: ${warnings[0]}`);
   check(TT.COLS === 9 && TT.ROWS === (wide ? 5 : 9), `board is ${TT.COLS}x${TT.ROWS}`);
-  console.log(`7 AIs, ${wide ? 'wide 9×5' : 'classic 9×9'}, 90 s: ${r.rounds} rounds, wins ${JSON.stringify(r.wins)}`);
+  console.log(`8 AIs, ${wide ? 'wide 9×5' : 'classic 9×9'}, 90 s: ${r.rounds} rounds, wins ${JSON.stringify(r.wins)}`);
 }
 
 // ---- 4. every weapon fires and every screen renders ----
@@ -122,7 +122,7 @@ check(!warnings.length, `weapons/screens: ${warnings[0]}`);
 // ---- 5. 1 player: a human against a contest AI, driven by arrows / WASD / mouse ----
 warnings.length = 0;
 G.screen = 'menu'; G.wide = false;
-for (const id of [1, 2, 3, 4, 5, 6, 7]) G.controllers[id] = 'human';
+for (const id of [1, 2, 3, 4, 5, 6, 7, 8]) G.controllers[id] = 'human';
 TT.chooseMode(1);
 check(G.controllers[1] === 'human', '1P: seat 1 is the human');
 check(G.controllers[2] !== 'chaser' && !!TT.CONTROLLERS[G.controllers[2]], `1P: seat 2 is a contest AI (${G.controllers[2]})`);

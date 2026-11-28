@@ -1,7 +1,7 @@
 // Headless AI tournament.
 // Loads every ai/*.js, then plays
 //   1. a 1v1 round robin (each pair: half the rounds with powerups, half without; slots swapped halfway)
-//   2. a free-for-all with up to 7 AIs per game (all 7-AI combinations if there are more; slots rotated)
+//   2. a free-for-all with up to 8 AIs per game (all 8-AI combinations if there are more; slots rotated)
 // and prints win / draw / suicide / error / speed tables. Fixed seeds, so runs are reproducible.
 //
 //   node tools/tournament.js                    # default: 100 rounds per pair, 200 FFA rounds
@@ -67,7 +67,7 @@ G.onKill = (victim, owner) => {
 // play `rounds` rounds with the given slot assignment; returns per-slot wins, draws, timeouts
 function play(slots, rounds, powerups, seed) {
   seedRandom(seed);
-  for (const id of [1, 2, 3, 4, 5, 6, 7]) G.controllers[id] = slots[id - 1] || 'human';
+  for (const id of [1, 2, 3, 4, 5, 6, 7, 8]) G.controllers[id] = slots[id - 1] || 'human';
   slotName = Object.fromEntries(slots.map((n, i) => [i + 1, n]));
   G.powerupsOn = powerups;
   G.wide = args.includes('--wide');
@@ -121,13 +121,13 @@ console.log(pad('', W) + names.map(n => pad(n, W)).join(''));
 for (const a of names) console.log(pad(a, W) + names.map(b => pad(a === b ? '—' : `${h2h[a][b].w}-${h2h[a][b].l}-${h2h[a][b].d}`, W)).join(''));
 
 // ---- 2. free-for-all ----
-// up to 7 tanks per game; with more AIs than that, every 7-AI combination plays in turn, so each AI
+// up to 8 tanks per game; with more AIs than that, every 8-AI combination plays in turn, so each AI
 // gets the same number of games. Slots are rotated inside each group, half the rounds with powerups.
 let ffa = null;
 if (FFA > 0 && names.length >= 3) {
   let pool = names.filter(x => x !== 'chaser');
   if (pool.length < 3) pool = names.slice();
-  const size = Math.min(7, pool.length), groups = [];
+  const size = Math.min(8, pool.length), groups = [];
   const pick = (start, cur) => { if (cur.length === size) { groups.push(cur); return; } for (let i = start; i < pool.length; i++) pick(i + 1, [...cur, pool[i]]); };
   pick(0, []);
   ffa = {}; const played = {};
