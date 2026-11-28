@@ -1,0 +1,92 @@
+# LLM Tank Arena · 大模型坦克擂台
+
+一个 2D 迷宫坦克对战游戏。场上每辆坦克都由一个 AI 驾驶，而这些 AI 的代码是让不同的大模型按同一份题目写出来的。最多 7 辆坦克同场混战；你也可以自己下场，单挑任意一个参赛 AI。
+
+作者抖音号：**20989472016**
+
+- 纯前端：一个 `game.js` 加上 `ai/` 里的 AI 文件，不需要构建，也不依赖任何库。
+- 不需要素材文件：画面全部用 canvas 几何图形绘制，音效用 WebAudio 合成，迷宫按编号（种子）生成。
+- 子弹完全弹性反弹，自己的子弹也能打死自己；场上还会刷出 8 种道具。
+
+## 运行
+
+```bash
+python3 -m http.server 8000
+# 浏览器打开 http://localhost:8000/
+```
+
+页面打开后是 7 个 AI 的对战设置页，点 START 或按 Enter 开始。Esc 回到主菜单，可以选 1–7 人。
+
+- **1 Player**：你和一个参赛 AI 单挑（示例 AI chaser 除外），在设置页点 AI 那一栏可以换对手。
+- **2–7 Player**：1–4 号位可以选人或 AI，5–7 号位只能由 AI 驾驶。
+
+人类玩家在设置页点坦克下方的方框，选择操作方式：
+
+| 方式 | 移动 | 开火 |
+|---|---|---|
+| 方向键 | ↑ ↓ ← → | M |
+| WASD | W S A D | 空格 |
+| 鼠标 | 坦克转向指针，指针离坦克远时自动前进 | 左键（加特林按住连发）；有遥控导弹时指针控制导弹方向 |
+| 小键盘（3 号位） | 8 5 4 6 | 0 |
+| IJKL（4 号位） | I K J L | Y |
+
+两个人选了同一种方式时会自动互换。对战中按 V 显示或隐藏 AI 决策面板，Shift+P 暂停。
+
+URL 参数：`?mode=2&ai=2:gemini` 直接开一局；`&input=1:mouse` 指定操作方式；`&map=wide` 用 9×5 宽地图；`&maze=42` 指定迷宫编号；`&powerups=0` 关闭道具。
+
+也可以直接用 GitHub Pages 发布：仓库根目录就是网页。
+
+## 参赛 AI
+
+| 文件 | 注册名 | 说明 |
+|---|---|---|
+| `ai/claude.js` | `claude` | 由大模型按 `prompts/PROMPT_template.md` 编写 |
+| `ai/chatgpt.js` | `chatgpt` | 同上 |
+| `ai/gemini.js` | `gemini` | 同上 |
+| `ai/deepseek.js` | `deepseek` | 同上 |
+| `ai/doubao.js` | `doubao` | 同上 |
+| `ai/grok.js` | `grok` | 同上 |
+| `ai/sonnet.js` | `sonnet5.5` | 同上 |
+| `ai/chaser.js` | `chaser` | 示例 AI：追着最近的敌人开火 |
+
+每个模型拿到的是完全相同的题目（[prompts/PROMPT_template.md](prompts/PROMPT_template.md)，`{{NAME}}` 换成各自的名字），交回一个 JS 文件。`prompts/` 里还有后续几轮改进时发给模型的补充说明。
+
+**比赛结果只反映这些 AI 在本游戏里的表现，不代表大语言模型综合能力。** 同一个模型换一次提示、多给一轮修改机会，写出来的 AI 都可能差别很大。
+
+## 写一个自己的 AI
+
+```js
+TT.registerAI('myai', {
+  thinkEvery: 0,                       // 每帧都调用 act()
+  init(info) { },                      // 每局开始：info.id 是自己的座位号
+  act(obs, state) {                    // obs：迷宫、坦克、子弹、导弹、地雷、道具的快照
+    state.debug = { path: [], note: '在想什么' };   // 可选：画在场上给观众看
+    return { up: true, left: false, right: false, down: false, fire: false };
+  },
+});
+```
+
+`obs` 的完整字段、物理参数和规则都写在 [prompts/PROMPT_template.md](prompts/PROMPT_template.md) 里。把文件放进 `ai/`，再把名字加到 `index.html` 的加载列表里即可。
+
+## 工具（Node 18+）
+
+```bash
+node tools/test.js                          # 检查迷宫生成器、每个 AI、两种地图的 7 人混战、1 人模式的三种操作和所有画面
+node tools/tournament.js                    # 1v1 循环赛 + 7 人混战，固定种子，可复现
+node tools/tournament.js --rounds 40 --ffa 80 --only claude,gemini --seed 7
+node tools/tournament.js --wide             # 在 9×5 宽地图上比
+```
+
+一局超过 120 秒算平局。
+
+## 说明
+
+游戏玩法属于经典的"迷宫坦克"类型。本项目与任何商业游戏无关，代码、图形、音效和迷宫都是本项目自己的实现或程序生成的。
+
+## 许可证
+
+[GPL-3.0](LICENSE)。修改后再发布，也必须用 GPL-3.0 开源。
+
+---
+
+**English.** A 2D maze tank game where every tank is driven by an AI that a large language model wrote from the same prompt. Up to 7 tanks, bouncing bullets, 8 powerups; in 1-player mode you take on one of the AIs with arrows, WASD or the mouse. No build step and no assets: shapes are drawn on a canvas, sounds are synthesised and mazes are generated from a seed. Serve the folder (`python3 -m http.server`) and open it. The match results only reflect how these particular programs play this game; they say nothing about the general ability of the models. Licensed under GPL-3.0.

@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>LLM Tank Arena</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #1b1b1b; overflow: hidden; }
+  canvas { display: block; position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%);
+           background: #fff; }
+</style>
+</head>
+<body>
+<canvas id="game" width="1100" height="835"></canvas>
+<script src="game.js"></script>
+<!-- AI controllers: each file calls TT.registerAI(name, {act(obs)}). Missing files are skipped.
+     To add one, put ai/<name>.js in the folder and add <name> to this list. -->
+<script>
+  for (const n of ['chaser', 'chatgpt', 'claude', 'gemini', 'deepseek', 'doubao', 'grok', 'sonnet'])
+    document.write(`<script src="ai/${n}.js" onerror="this.remove()"><\/script>`);
+</script>
+</body>
+</html>
