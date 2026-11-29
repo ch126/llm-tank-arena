@@ -59,7 +59,7 @@ applyLayout(false);
 const DEG = Math.PI / 180;
 const DOUYIN = '20989472016';   // the author's Douyin account, shown on the menu and setup pages
 
-const COLORS = { 1: [0, 100, 0], 2: [100, 0, 0], 3: [0, 0, 100], 4: [100, 70, 0], 5: [60, 0, 80], 6: [0, 62, 62], 7: [55, 35, 15], 8: [45, 45, 45] };  // seat colours in percent (R, G, B)
+const COLORS = { 1: [0, 100, 0], 2: [100, 0, 0], 3: [0, 0, 100], 4: [100, 70, 0], 5: [60, 0, 80], 6: [0, 62, 62], 7: [55, 35, 15], 8: [45, 45, 45], 9: [70, 45, 60] };  // seat colours in percent (R, G, B)
 // how a human drives: each human seat picks one of these on the setup page. Seats 1–4 can be human,
 // seats 5–7 are AI-only.
 const SCHEMES = {
@@ -73,8 +73,22 @@ const NO_KEYS = { up: false, down: false, left: false, right: false, fire: false
 const SEAT_SCHEME = { 1: 'arrows', 2: 'wasd', 3: 'numpad', 4: 'ijkl' };
 const humanSeat = id => !!SEAT_SCHEME[id];
 const schemeChoices = id => [...new Set(['arrows', 'wasd', 'mouse', SEAT_SCHEME[id]])];
-const MAX_PLAYERS = 8;
-const SLOTS = [1, 2, 3, 4, 5, 6, 7, 8];
+// arrows and WASD both drive the same tank unless another human in this match has picked the other one
+function twinScheme(id) {
+  const tw = { arrows: 'wasd', wasd: 'arrows' }[G.inputs[id]];
+  if (!tw) return null;
+  for (let o = 1; o <= G.mode; o++) if (o !== id && humanSeat(o) && !isAISlot(o) && G.inputs[o] === tw) return null;
+  return tw;
+}
+// keyboard event → keyCode from the physical key, so letter keys still work while a Chinese IME is on (keyCode 229)
+function eventKey(e) {
+  const c = e.code || '', m = /^Key([A-Z])$/.exec(c) || /^Digit(\d)$/.exec(c), n = /^Numpad(\d)$/.exec(c);
+  if (m) return m[1].charCodeAt(0);
+  if (n) return 96 + +n[1];
+  return { Space: 32, ArrowLeft: 37, ArrowUp: 38, ArrowRight: 39, ArrowDown: 40, Enter: 13, NumpadEnter: 13, Escape: 27, ShiftLeft: 16, ShiftRight: 16 }[c] || e.keyCode;
+}
+const MAX_PLAYERS = 9;
+const SLOTS = [1, 2, 3, 4, 5, 6, 7, 8, 9];
 const perSlot = v => Object.fromEntries(SLOTS.map(i => [i, typeof v === 'function' ? v(i) : v]));
 // powerup index → weapon; index 0 (Laser) is never spawned
 const POWERUP_WEAPON = ['Laser', 'FragBomb', 'GatlingGun', 'HomingMissile', 'DeathRay', 'Mines', 'RCMissile', 'WallBreaker', 'Tribullet'];
@@ -769,8 +783,9 @@ function tankInput(t) {
       const prev = t.mousePrev || NO_KEYS, cur = (t.mousePrev = mouseKeys(t));
       return { held: a => !!cur[a], pressed: a => !!cur[a] && !prev[a], released: a => !cur[a] && !!prev[a] };
     }
-    const k = sc.keys;
-    return { held: a => !!G.keys[k[a]], pressed: a => !!G.keysPressed[k[a]], released: a => !!G.keysReleased[k[a]] };
+    const tw = twinScheme(t.id), ks = tw ? [sc.keys, SCHEMES[tw].keys] : [sc.keys];
+    const any = m => a => ks.some(k => !!m[k[a]]);
+    return { held: any(G.keys), pressed: any(G.keysPressed), released: a => any(G.keysReleased)(a) && !any(G.keys)(a) };
   }
   const cur = t.ctrl.cur, prev = t.ctrl.prev;
   return { held: a => !!cur[a], pressed: a => !!cur[a] && !prev[a], released: a => !cur[a] && !!prev[a] };
@@ -1470,7 +1485,8 @@ function renderHeader() {
 }
 
 function renderScorePanel() {
-  const x = PANEL_X, y = 52, w = 327, ids = players(), rowH = 40;
+  const x = PANEL_X, y = 52, w = 327, ids = players();
+  const rowH = Math.min(40, Math.floor((TOT_Y - 116) / ids.length));   // 9 rows still fit above MATCH TOTAL on the wide board
   const h = 44 + ids.length * rowH + 12;
   ctx.fillStyle = '#fff'; ctx.fillRect(x, y, w, h);
   ctx.strokeStyle = PANEL_LINE; ctx.lineWidth = 1.5; ctx.strokeRect(x + 0.5, y + 0.5, w, h);
@@ -1504,11 +1520,11 @@ function renderScorePanel() {
     // an AI controller may expose a one-line status (e.g. the DeepSeek coach's current plan)
     if (LAYOUT === 'wide' && G.showDecisions && t && t.ctrl) {      // wide: a one-line decision summary
       const nt = aiNote(t), line = `${actionText(t)}${nt ? ' · ' + nt : ''}`;
-      uiText(line.length > 40 ? line.slice(0, 39) + '…' : line, x + 70, ry + 34, 9, MUTED);
+      uiText(line.length > 40 ? line.slice(0, 39) + '…' : line, x + 70, ry + rowH - 6, 9, MUTED);
     } else if (t && t.ctrl && typeof t.ctrl.spec.status === 'function') {
       let st = '';
       try { st = String(t.ctrl.spec.status(id) || ''); } catch { }
-      if (st) uiText(st.length > 48 ? st.slice(0, 47) + '…' : st, x + 70, ry + 34, 9, MUTED);
+      if (st) uiText(st.length > 48 ? st.slice(0, 47) + '…' : st, x + 70, ry + rowH - 6, 9, MUTED);
     }
     const pts = G.scores[id];                          // match wins, same as MATCH TOTAL
     uiText(String(pts), x + w - 14, ry + 21, 17, INK, 'right', 'alphabetic', 'bold');
@@ -1662,7 +1678,7 @@ function renderMenu() {
     drawTankBody(cols[i] || COLORS[i + 1], 'Default', 0);
     ctx.restore();
   }
-  MENU_ITEMS.forEach(([x, y, n], i) => text(`${n} Player`, x, y, G.menuSel === i ? 26 : 22, 'rgb(60,60,60)', 'center', 'middle'));
+  MENU_ITEMS.forEach(([x, y, n], i) => text(`${n} Player`, x, y, G.menuSel === i ? 23 : 20, 'rgb(60,60,60)', 'center', 'middle'));
   text('比赛结果只反映这些 AI 在本游戏里的表现，不代表大语言模型综合能力。', W / 2, 600, 10, 'rgb(110,110,110)', 'center');
   text(`作者抖音号：${DOUYIN}`, W / 2, 622, 11, 'rgb(90,90,90)', 'center');
 }
@@ -1709,7 +1725,7 @@ function controlsLayout(mode) {
   return controlsLayout[mode];
 }
 // contestant AIs in seat order (chaser, the example bot, only fills in when there are too few)
-const CONTEST_ORDER = ['claude', 'chatgpt', 'gemini', 'deepseek', 'doubao', 'grok', 'sonnet5.5', 'qwen'];
+const CONTEST_ORDER = ['claude', 'chatgpt', 'gemini', 'deepseek', 'doubao', 'grok', 'sonnet5.5', 'qwen', 'fable'];
 const contestants = () => {
   const n = aiNames().filter(a => a !== 'chaser');
   const rank = a => (CONTEST_ORDER.includes(a) ? CONTEST_ORDER.indexOf(a) : 99);
@@ -1730,7 +1746,7 @@ function aiLineup(n) {
 }
 const isAISlot = id => G.controllers[id] !== 'human' && !!CONTROLLERS[G.controllers[id]];
 // display names for registered AIs (the registered id stays the same for URLs and the tournament scripts)
-const AI_LABEL = { claude: 'Opus 5.5', chatgpt: '6.2 Astra', deepseek: 'DeepSeek 4.1 Pro', grok: 'Grok 4.7', 'sonnet5.5': 'Sonnet 5.5', qwen: 'Qwen' };
+const AI_LABEL = { claude: 'Opus 5.5', chatgpt: '6.2 Astra', gemini: 'Gemini v4 Hyd', deepseek: 'Deepseekv4.1f', doubao: 'Doubao 2.1', grok: 'Grok 4.7', 'sonnet5.5': 'Sonnet 5.5', qwen: 'Qwen', fable: 'Fable 5.2' };
 const aiLabel = name => AI_LABEL[name] || name;
 const aiName = (name, id) => aiLabel(name);   // no seat-number suffix (removed on request)
 // default tank colour per AI, taken from each vendor's logo (UserR/G/B percent, like COLORS)
@@ -1743,6 +1759,7 @@ const AI_TANK_COLOR = {
   grok:     [12, 12, 12],   // Grok black         #1F1F1F
   'sonnet5.5': [91, 69, 48], // Sonnet apricot  #E8B07A (lighter than Opus so the two Anthropic tanks differ)
   qwen:     [48, 25, 89],   // Qwen violet      #7B3FE3 (deeper than Gemini's lavender)
+  fable:    [12, 65, 53],   // Fable teal       #1FA687 (a hue no other AI uses)
 };
 const sameColor = (a, b) => !!a && !!b && a.every((v, i) => Math.abs(v - b[i]) < 0.5);
 function setController(id, name) {
@@ -1794,7 +1811,7 @@ function renderControls() {
     const b = schemeBox(it);                           // human: click to switch arrows / WASD / mouse
     ctx.fillStyle = '#fff'; ctx.fillRect(b.x, b.y, b.w, b.h);
     ctx.strokeStyle = nameColor(col); ctx.lineWidth = 1.5; ctx.strokeRect(b.x + 0.75, b.y + 0.75, b.w - 1.5, b.h - 1.5);
-    text(`◀  ${SCHEMES[G.inputs[it.player]].label}  ▶`, cx, b.y + b.h / 2, 10, 'rgb(40,40,40)', 'center', 'middle');
+    text(`◀  ${twinScheme(it.player) ? 'Arrows / WASD' : SCHEMES[G.inputs[it.player]].label}  ▶`, cx, b.y + b.h / 2, 10, 'rgb(40,40,40)', 'center', 'middle');
     if (G.inputs[it.player] === 'mouse') text('aim with the pointer · click to fire', cx, b.y + b.h + 10, 8, MUTED, 'center', 'middle');
   }
   for (const it of controlsLayout(G.mode)) {
@@ -1814,7 +1831,7 @@ function renderControls() {
       const b = ctrlBox(it), ai = isAISlot(it.player);
       ctx.fillStyle = ai ? 'rgb(60,60,60)' : '#f4f4f4'; ctx.fillRect(b.x, b.y, b.w, b.h);
       ctx.strokeStyle = 'rgb(150,150,150)'; ctx.strokeRect(b.x + 0.5, b.y + 0.5, b.w - 1, b.h - 1);
-      text(ai ? `AI: ${aiLabel(G.controllers[it.player])}` : 'Human', b.x + b.w / 2, b.y + b.h / 2, 10, ai ? '#fff' : 'rgb(60,60,60)', 'center', 'middle');
+      text(ai ? `${b.w > 130 ? 'AI: ' : ''}${aiLabel(G.controllers[it.player])}` : 'Human', b.x + (b.w - 16) / 2 + 2, b.y + b.h / 2, 10, ai ? '#fff' : 'rgb(60,60,60)', 'center', 'middle');
       text('▼', b.x + b.w - 10, b.y + b.h / 2, 9, ai ? '#fff' : 'rgb(120,120,120)', 'center', 'middle');
     }
   }
@@ -2041,11 +2058,12 @@ function boot() {
   canvas.addEventListener('click', e => { if (audioCtx && audioCtx.state === 'suspended') audioCtx.resume(); handleClick(...toGame(e)); });
   window.addEventListener('keydown', e => {
     if (audioCtx && audioCtx.state === 'suspended') audioCtx.resume();
-    if (!G.keys[e.keyCode]) G.keysPressed[e.keyCode] = true;
-    G.keys[e.keyCode] = true;
-    if ([32, 37, 38, 39, 40].includes(e.keyCode)) e.preventDefault();
+    const kc = eventKey(e);
+    if (!G.keys[kc]) G.keysPressed[kc] = true;
+    G.keys[kc] = true;
+    if ([32, 37, 38, 39, 40].includes(kc)) e.preventDefault();
   });
-  window.addEventListener('keyup', e => { G.keys[e.keyCode] = false; G.keysReleased[e.keyCode] = true; });
+  window.addEventListener('keyup', e => { const kc = eventKey(e); G.keys[kc] = false; G.keysReleased[kc] = true; });
   window.addEventListener('blur', () => { G.keys = {}; });
 
   render();
