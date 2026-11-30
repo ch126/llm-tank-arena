@@ -159,5 +159,42 @@ TT.render();
 check(!warnings.length, `1P: ${warnings[0]}`);
 console.log(`1 player vs ${G.controllers[2]}: arrows, WASD and mouse all drive and shoot`);
 
+// ---- 6. 1-vs-many (versus.html): no friendly fire, teammates hidden from each other, lives and respawns ----
+warnings.length = 0;
+{
+  const many = names.filter(n => n !== 'chaser' && n !== 'fable').slice(0, 5);
+  let friendly = 0, respawns = 0, games = 0, loneWins = 0, manyWins = 0;
+  G.onKill = (victim, killer) => { if (killer && killer !== victim && G.teams[killer] === G.teams[victim]) friendly++; };
+  for (const n of [2, 5]) {
+    G.teams = Object.fromEntries([1, 2, 3, 4, 5, 6, 7, 8, 9].map(i => [i, i === 1 ? 1 : 2]));
+    G.lives = Object.fromEntries([1, 2, 3, 4, 5, 6, 7, 8, 9].map(i => [i, i === 1 ? 3 : 1]));
+    G.teamLabel = { 1: 'lone', 2: 'many' };
+    const lone = names.includes('fable') ? 'fable' : names[0];
+    for (const id of [1, 2, 3, 4, 5, 6, 7, 8, 9]) G.controllers[id] = id === 1 ? lone : many[(id - 2) % many.length];
+    G.mode = n + 1; G.powerupsOn = true; G.wide = false; G.matchRounds = 0;
+    G.keys = {}; G.keysPressed = {}; G.keysReleased = {};
+    TT.startGame();
+    const o = TT.observe(TT.tankById(2));
+    check(o.tanks.length === 2 && o.tanks.every(t => t.id === 1 || t.id === 2) && o.mode === 2, `1v${n}: a besieger sees only itself and the lone tank`);
+    check(TT.observe(TT.tankById(1)).tanks.length === n + 1, `1v${n}: the lone tank sees everyone`);
+    let cur = TT.R, lives = TT.tankById(1).lives;
+    for (let f = 0; f < 150 * 60; f++) {
+      TT.frame(1 / 60);
+      if (f % 30 === 0) TT.render();
+      if (TT.R === cur && TT.tankById(1).lives < lives) { respawns++; lives = TT.tankById(1).lives; }
+      if (TT.R !== cur) {
+        games++; if (cur.winner === 1) loneWins++; else if (cur.winner) manyWins++;
+        check(!cur.winner || cur.winner === 1 || cur.winner === 2, `1v${n}: winner is a side`);
+        cur = TT.R; lives = TT.tankById(1).lives;
+      } else if (cur.time > 120 && !cur.ending) { TT.startRound(); cur = TT.R; lives = TT.tankById(1).lives; }
+    }
+  }
+  check(!friendly, `1-vs-many: ${friendly} friendly-fire kills`);
+  check(respawns > 0, '1-vs-many: the lone tank used a spare life at least once');
+  check(!warnings.length, `1-vs-many: ${warnings.length} errors, first: ${warnings[0]}`);
+  console.log(`1-vs-many (1v2, 1v5, 3 lives): ${games} games, lone side won ${loneWins}, besiegers ${manyWins}, ${respawns} respawns, no friendly fire`);
+  G.onKill = null; G.teams = null; G.lives = Object.fromEntries([1, 2, 3, 4, 5, 6, 7, 8, 9].map(i => [i, 1]));
+}
+
 console.log(fails ? `\n${fails} CHECK(S) FAILED` : '\nALL CHECKS PASSED');
 process.exit(fails ? 1 : 0);

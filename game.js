@@ -85,7 +85,7 @@ function eventKey(e) {
   const c = e.code || '', m = /^Key([A-Z])$/.exec(c) || /^Digit(\d)$/.exec(c), n = /^Numpad(\d)$/.exec(c);
   if (m) return m[1].charCodeAt(0);
   if (n) return 96 + +n[1];
-  return { Space: 32, ArrowLeft: 37, ArrowUp: 38, ArrowRight: 39, ArrowDown: 40, Enter: 13, NumpadEnter: 13, Escape: 27, ShiftLeft: 16, ShiftRight: 16 }[c] || e.keyCode;
+  return { Space: 32, ArrowLeft: 37, ArrowUp: 38, ArrowRight: 39, ArrowDown: 40, Enter: 13, NumpadEnter: 13, Escape: 27, ShiftLeft: 16, ShiftRight: 16, BracketLeft: 219, BracketRight: 221, Minus: 189, Equal: 187 }[c] || e.keyCode;
 }
 const MAX_PLAYERS = 9;
 const SLOTS = [1, 2, 3, 4, 5, 6, 7, 8, 9];
@@ -296,7 +296,12 @@ const G = {
   colors: perSlot(i => [...COLORS[i]]),   // arena UI: game N/M and the round log
   keys: {}, keysPressed: {}, keysReleased: {}, names: perSlot(i => `Player ${i}`),
   paused: false, time: 0,
+  // 1-vs-many (versus.html): teams[id] = side number, or null for every-tank-for-itself; lives[id] = lives per game;
+  // teamLabel[side] = name in the round log; onMenu = the page's own setup screen instead of the menu
+  teams: null, lives: perSlot(1), teamLabel: {}, onMenu: null,
 };
+// two different tanks on the same side (never true in a normal free-for-all)
+const ally = (a, b) => !!G.teams && a !== b && a > 0 && b > 0 && G.teams[a] != null && G.teams[a] === G.teams[b];
 let R = null;            // current round
 
 // ───────────────────────────── timers ─────────────────────────────
@@ -320,7 +325,7 @@ function newTank(id) {
     a: Math.floor(rand(0, 359)), m: 0, s: 0,
     alive: true, anim: 'Default', frame: 0, playing: false, animSpeed: 5, animT: 0,
     hudFrame: 0, fired: 0, reloadPending: false, rcm: false, color: G.colors[id],
-    gatT: 0,
+    gatT: 0, lives: G.lives[id] || 1, respawning: false, shieldT: 0,
   };
 }
 
@@ -435,7 +440,7 @@ function feedKill(t, ownerId, cause) {
   G.feedLog = (G.feedLog || []).concat(e).slice(-40);
 }
 function killTank(t, ownerId, cause) {
-  if (!t.alive) return;
+  if (!t.alive || ally(ownerId, t.id) || R.time < t.shieldT) return;   // no friendly fire; a fresh respawn is shielded
   feedKill(t, ownerId, cause);
   if (G.onKill) G.onKill(t.id, ownerId, cause);
   t.alive = false; t.s = 0;
@@ -443,6 +448,22 @@ function killTank(t, ownerId, cause) {
   if (ownerId && ownerId !== t.id) { G.stats.kills[ownerId]++; R.kills[ownerId]++; }   // suicides only count as deaths
   explode(t.x, t.y, t.color);
   if (t.rcm) { for (const m of R.missiles) if (m.kind === 'rc' && m.owner === t.id) m.dead = true; t.rcm = false; }
+  if (t.lives > 1) { t.lives--; t.respawning = true; later(1.5, () => respawnTank(t)); }
+}
+// back in the game after losing a life: the cell farthest (along the maze) from every enemy, 2 s shield
+function respawnTank(t) {
+  t.respawning = false;
+  if (R.ending) return;
+  const cellOf = o => Math.round((o.x - BX) / TILE - 1) * ROWS + Math.round((o.y - BY) / TILE - 1);
+  const foes = R.tanks.filter(o => o.alive && o !== t && !ally(o.id, t.id)).map(o => mazeSteps(R.maze, cellOf(o)));
+  const far = c => (foes.length ? Math.min(...foes.map(d => d[c])) : 0);
+  let best = [], bd = -1;
+  for (let c = 0; c < COLS * ROWS; c++) { const v = far(c); if (v > bd) { bd = v; best = [c]; } else if (v === bd) best.push(c); }
+  const k = best[Math.floor(Math.random() * best.length)];
+  Object.assign(t, { x: cellX(Math.floor(k / ROWS)), y: cellY(k % ROWS), a: Math.floor(rand(0, 359)), s: 0, alive: true,
+    rcm: false, fired: 0, reloadPending: false, gatT: 0, shieldT: R.time + 2 });
+  t.m = t.a;
+  setWeapon(t, 'Default');
 }
 function explode(x, y, color) {
   // screen shake, explosion sound, a flash ring and flying pieces
@@ -563,7 +584,7 @@ function detonate(b) {
   b.dead = true;
   play('boom');
   R.shake = 4; R.shakeT = 0.4;
-  burst(b.x, b.y, Math.floor(rand(25, 31)), 0, 0);
+  burst(b.x, b.y, Math.floor(rand(25, 31)), G.teams ? b.owner : 0, 0);   // 1-vs-many: frags spare the bomber's side
   const t = tankById(b.owner);
   if (t && t.anim === 'FragBomb') setWeapon(t, 'Default');
 }
@@ -579,7 +600,7 @@ function pickRayTarget(t) {
   // nearest living enemy; ties keep the previous target
   let best = null, bd = Infinity;
   for (const o of R.tanks) {
-    if (o === t || !o.alive) continue;
+    if (o === t || !o.alive || ally(t.id, o.id)) continue;
     const d = Math.round(dist(t.x, t.y, o.x, o.y));
     if (d < bd) { bd = d; best = o; }
   }
@@ -748,6 +769,7 @@ function separateTanks() {
   for (let iter = 0; iter < 3; iter++) {
     let moved = false;
     for (let i = 0; i < live.length; i++) for (let j = i + 1; j < live.length; j++) {
+      if (ally(live[i].id, live[j].id)) continue;   // teammates drive through each other
       const a = live[i], b = live[j], m = obbMTV(tankOBB(a), tankOBB(b));
       if (!m) continue;
       const push = (m.depth + 0.05) / 2;
@@ -829,7 +851,7 @@ function moveBullet(b, dt) {
       if (d < 0) { b.vx -= 2 * d * h.nx; b.vy -= 2 * d * h.ny; if (R.time - (b.lastBounceT ?? -1) > 0.02) b.bounces = (b.bounces || 0) + 1; b.lastBounceT = R.time; }
     }
     for (const t of R.tanks) {
-      if (t.alive && circleVsOBB(b.x, b.y, b.r, tankOBB(t))) { killBounces = b.bounces || 0; killTank(t, b.owner, 'bullet:' + b.kind); killBounces = 0; b.dead = true; return; }
+      if (t.alive && !ally(b.owner, t.id) && circleVsOBB(b.x, b.y, b.r, tankOBB(t))) { killBounces = b.bounces || 0; killTank(t, b.owner, 'bullet:' + b.kind); killBounces = 0; b.dead = true; return; }
     }
   }
 }
@@ -837,7 +859,7 @@ function moveMissile(m, dt) {
   if (m.kind === 'homing' && m.homing) {
     // track the nearest tank (any tank, including the shooter)
     let best = null, bd = Infinity;
-    for (const t of R.tanks) if (t.alive) { const d = dist(m.x, m.y, t.x, t.y); if (d < bd) { bd = d; best = t; } }
+    for (const t of R.tanks) if (t.alive && !ally(m.owner, t.id)) { const d = dist(m.x, m.y, t.x, t.y); if (d < bd) { bd = d; best = t; } }
     if (best) {
       if (best.id !== m.target || !m.path || !m.path.length || (m.pathT -= dt) <= 0) {
         m.target = best.id; m.path = findPath(m.x, m.y, best.x, best.y, -1, true); m.pathT = 0.5;
@@ -877,25 +899,28 @@ function attachControllers() {
     const spec = name && CONTROLLERS[name];
     t.ctrl = spec ? { name, spec, cur: { ...NO_KEYS }, prev: { ...NO_KEYS }, pending: false, thinkT: 0, state: {} } : null;
     if (spec && spec.init) {
-      try { spec.init({ id: t.id, mode: G.mode, round: G.roundNo, state: t.ctrl.state }); } catch (e) { console.warn(`AI ${name} init:`, e); }
+      try { spec.init({ id: t.id, mode: G.teams ? R.tanks.filter(o => !ally(t.id, o.id)).length : G.mode, round: G.roundNo, state: t.ctrl.state }); } catch (e) { console.warn(`AI ${name} init:`, e); }
     }
   }
 }
 function observe(me) {
   const r1 = v => Math.round(v * 10) / 10;
+  // 1-vs-many: an AI on the big side never sees its teammates or their shots (they cannot hurt it),
+  // so code written for a free-for-all goes after the lone enemy only
+  const seen = id => !ally(me.id, id);
   return {
-    me: me.id, time: r1(R.time), round: G.roundNo, mode: G.mode, powerupsOn: G.powerupsOn,
+    me: me.id, time: r1(R.time), round: G.roundNo, mode: G.teams ? R.tanks.filter(t => seen(t.id)).length : G.mode, powerupsOn: G.powerupsOn,
     board: { ...INNER }, cols: COLS, rows: ROWS, cell: TILE, origin: { x: BX + TILE / 2, y: BY + TILE / 2 },   // cell (i,j) centre = origin + TILE*(i+0.5)
     maze: R.maze.g.map(col => col.map(st => [...st].join(''))),   // maze[x][y] = wall directions leaving post (x,y): U R D L
     walls: R.walls.rects.map(w => ({ x0: w.x0, y0: w.y0, x1: w.x1, y1: w.y1 })),
-    tanks: R.tanks.map(t => ({
+    tanks: R.tanks.filter(t => seen(t.id)).map(t => ({
       id: t.id, name: G.names[t.id], me: t === me, alive: t.alive, x: r1(t.x), y: r1(t.y), angle: r1(normDeg(t.a)),
       speed: t.s, weapon: t.anim, canFire: R.time - (t.lastShotT ?? -1) >= FIRE_GAP,
       steeringMissile: !!t.rcm,
     })),
-    bullets: R.bullets.filter(b => !b.dead).map(b => ({ x: r1(b.x), y: r1(b.y), vx: r1(b.vx), vy: r1(b.vy), r: b.r, kind: b.kind, owner: b.owner, age: r1(R.time - b.born) })),
-    missiles: R.missiles.filter(m => !m.dead).map(m => ({ x: r1(m.x), y: r1(m.y), angle: r1(normDeg(m.a)), speed: m.speed, kind: m.kind, owner: m.owner, homing: !!m.homing, target: m.target })),
-    mines: R.mines.filter(m => !m.dead).map(m => ({ x: r1(m.x), y: r1(m.y), owner: m.owner, armed: m.armed })),
+    bullets: R.bullets.filter(b => !b.dead && seen(b.owner)).map(b => ({ x: r1(b.x), y: r1(b.y), vx: r1(b.vx), vy: r1(b.vy), r: b.r, kind: b.kind, owner: b.owner, age: r1(R.time - b.born) })),
+    missiles: R.missiles.filter(m => !m.dead && seen(m.owner)).map(m => ({ x: r1(m.x), y: r1(m.y), angle: r1(normDeg(m.a)), speed: m.speed, kind: m.kind, owner: m.owner, homing: !!m.homing, target: m.target })),
+    mines: R.mines.filter(m => !m.dead && seen(m.owner)).map(m => ({ x: r1(m.x), y: r1(m.y), owner: m.owner, armed: m.armed })),
     powerups: R.powerups.map(p => ({ x: r1(p.x), y: r1(p.y), weapon: POWERUP_WEAPON[p.frame] })),
     deathRays: R.rays.length,
   };
@@ -951,7 +976,7 @@ function update(dt) {
         R.debris.push({ smoke: true, x: m.x + rand(-1, 1), y: m.y + rand(-1, 1), life: 0.5, t: 0, size: 7,
           color: tg ? tg.color : [50, 50, 50] });
       }
-      for (const t of R.tanks) if (t.alive && circleVsOBB(m.x, m.y, 5, tankOBB(t))) { killTank(t, m.owner, m.kind); m.dead = true; break; }
+      for (const t of R.tanks) if (t.alive && !ally(m.owner, t.id) && circleVsOBB(m.x, m.y, 5, tankOBB(t))) { killTank(t, m.owner, m.kind); m.dead = true; break; }
       if (m.kind === 'rc' && (m.x < INNER.x0 || m.x > INNER.x1 || m.y < INNER.y0 || m.y > INNER.y1)) {
         killTank(tankById(m.owner), m.owner, 'rc-out'); m.dead = true;   // RC missile leaving the board kills its owner
       }
@@ -969,7 +994,7 @@ function update(dt) {
       if (mine.dead || mine.fuse >= 0) continue;
       // a mine only goes off when an overlap begins, so the layer standing on a fresh
       // mine does not set it off; it has to drive away and come back
-      const now = new Set(R.tanks.filter(t => t.alive && circleVsOBB(mine.x, mine.y, 9, tankOBB(t))).map(t => t.id));
+      const now = new Set(R.tanks.filter(t => t.alive && !ally(mine.owner, t.id) && circleVsOBB(mine.x, mine.y, 9, tankOBB(t))).map(t => t.id));
       const entered = [...now].some(id => !(mine.over || new Set()).has(id));
       mine.over = now;
       if (mine.armed && entered) {
@@ -984,7 +1009,7 @@ function update(dt) {
         const nx = f.x + Math.cos(f.a * DEG) * f.speed * dt, ny = f.y + Math.sin(f.a * DEG) * f.speed * dt;
         if (R.walls.rects.some(r => circleVsRect(nx, ny, 2, r))) f.speed = 0; else { f.x = nx; f.y = ny; }
         if (f.speed <= 3) f.fading = true;
-        if (f.kill) for (const t of R.tanks) if (t.alive && circleVsOBB(f.x, f.y, 2.5, tankOBB(t))) { killTank(t, f.owner, 'frag'); f.dead = true; break; }
+        if (f.kill) for (const t of R.tanks) if (t.alive && !ally(f.owner, t.id) && circleVsOBB(f.x, f.y, 2.5, tankOBB(t))) { killTank(t, f.owner, 'frag'); f.dead = true; break; }
       } else { f.alpha -= dt / (f.fragment ? 0.3 : 0.5); if (f.alpha <= 0) f.dead = true; }
     }
     // powerups: Every(12), at most 3 on the board, frame round(random(1, 8)) — no Laser
@@ -1009,7 +1034,7 @@ function update(dt) {
     if (R.drawActive) {
       for (const seg of R.rays) {
         const o = { x: seg.x + Math.cos(seg.a * DEG) * seg.w / 2, y: seg.y + Math.sin(seg.a * DEG) * seg.w / 2, c: Math.cos(seg.a * DEG), s: Math.sin(seg.a * DEG), hw: seg.w / 2, hh: 5 };
-        for (const t of R.tanks) if (t.alive && obbVsOBB(o, tankOBB(t))) killTank(t, seg.owner, 'ray');
+        for (const t of R.tanks) if (t.alive && !ally(seg.owner, t.id) && obbVsOBB(o, tankOBB(t))) killTank(t, seg.owner, 'ray');
       }
     } else if (R.rays.length) {
       for (const seg of R.rays) seg.w -= 2;
@@ -1034,13 +1059,19 @@ function update(dt) {
   // round end: the moment ≤1 tank is left the survivor wins (a survivor killed by
   // its own bullet afterwards keeps the point).
   // Both/all dying in the same frame is still a draw. Then Wait(3) → freeze → Wait(2) → next round.
-  if (!R.ending && aliveTanks().length <= 1) {
+  // 1-vs-many: the game ends when one side is left (a tank waiting to respawn still counts); every
+  // tank on the winning side scores
+  const sides = G.teams && new Set(R.tanks.filter(t => t.alive || t.respawning).map(t => G.teams[t.id]));
+  if (!R.ending && (sides ? sides.size <= 1 : aliveTanks().length <= 1)) {
     R.ending = true;
     R.endTime = R.time;
-    const left = aliveTanks(), winner = left.length === 1 ? left[0].id : 0;
-    if (winner) { G.scores[winner]++; play('point'); }
+    const left = aliveTanks(), team = sides && sides.size ? [...sides][0] : 0;
+    const winners = sides ? R.tanks.filter(t => team && G.teams[t.id] === team).map(t => t.id) : left.length === 1 ? [left[0].id] : [];
+    const winner = winners[0] || 0;
+    for (const w of winners) G.scores[w]++;
+    if (winner) play('point');
     R.winner = winner;
-    G.history.unshift({ round: G.roundNo, winner, time: R.endTime });
+    G.history.unshift({ round: G.roundNo, winner, time: R.endTime, label: team ? G.teamLabel[team] : undefined });
     later(3, () => {
       R.frozen = true;
       for (const t of R.tanks) t.s = 0;
@@ -1119,6 +1150,7 @@ function drawTankBody(col, anim, frame) {
 }
 function drawTank(t) {
   ctx.save(); ctx.translate(t.x, t.y); ctx.rotate(t.a * DEG);
+  if (R.time < t.shieldT) ctx.globalAlpha = Math.floor(R.time * 8) % 2 ? 0.35 : 0.9;   // blinking after a respawn
   drawTankBody(t.color, t.anim, t.frame);
   ctx.restore();
 }
@@ -1477,7 +1509,10 @@ function renderBoard() {
 
 function renderHeader() {
   uiText('LLM TANK ARENA', 20, 31, 20, INK, 'left', 'alphabetic', 'bold');
-  const modeLabel = `${G.mode === 1 ? `1 player vs ${G.names[2]}` : `${G.mode}-player  Free-for-all`}${G.powerupsOn ? '' : '  · no powerups'}`;
+  const modeLabel = `${G.teams ? `1 vs ${G.mode - 1}` : G.mode === 1 ? `1 player vs ${G.names[2]}` : `${G.mode}-player  Free-for-all`}${G.powerupsOn ? '' : '  · no powerups'}`;
+  const speed = SPEEDS[G.speedIdx || 0];       // slow-motion indicator, right of the title
+  if (speed < 1) uiText(`慢放 ${speed}×   [ ] 调速`, 222, 31, 13, '#c0392b', 'left', 'alphabetic', 'bold');
+  else uiText('[ ] 调速', 222, 31, 11, MUTED, 'left');
   const total = G.matchRounds ? `${G.roundNo}/${G.matchRounds}` : `${G.roundNo}`;
   uiText(`${modeLabel}   game ${total}`, CANVAS_W / 2, 31, 14, INK, 'center', 'alphabetic', '600');
   uiText(fmtTime(R.ending ? R.endTime : R.time), CANVAS_W - 20, 31, 15, INK, 'right', 'alphabetic', '600');
@@ -1518,7 +1553,9 @@ function renderScorePanel() {
     else if (t && t.anim !== 'Default') uiText(t.anim.replace(/([a-z])([A-Z])/g, '$1 $2'), x + 200, ry + 21, 9, MUTED, 'center');
     uiText(`K${G.stats.kills[id]}`, x + 252, ry + 21, 12, MUTED, 'right', 'alphabetic', '600');   // whole match, not reset per round
     // an AI controller may expose a one-line status (e.g. the DeepSeek coach's current plan)
-    if (LAYOUT === 'wide' && G.showDecisions && t && t.ctrl) {      // wide: a one-line decision summary
+    if (t && G.lives[id] > 1) {                                     // 1-vs-many: lives left this game
+      uiText(`${'♥'.repeat(t.lives)}${'♡'.repeat(G.lives[id] - t.lives)}  ${t.lives}/${G.lives[id]} lives`, x + 70, ry + rowH - 6, 9, '#c0392b');
+    } else if (LAYOUT === 'wide' && G.showDecisions && t && t.ctrl) {      // wide: a one-line decision summary
       const nt = aiNote(t), line = `${actionText(t)}${nt ? ' · ' + nt : ''}`;
       uiText(line.length > 40 ? line.slice(0, 39) + '…' : line, x + 70, ry + rowH - 6, 9, MUTED);
     } else if (t && t.ctrl && typeof t.ctrl.spec.status === 'function') {
@@ -1537,7 +1574,7 @@ function renderScorePanel() {
   G.history.slice(0, aiTanks.length > 6 ? 2 : aiTanks.length ? 4 : 9).forEach((g, i) => {
     const yy = ly + 22 + i * 20;
     uiText(`#${g.round}`, x + 12, yy, 12, MUTED);
-    if (g.winner) uiText(`${G.names[g.winner]} won`, x + 52, yy, 12, nameColor(playerColor(g.winner)), 'left', 'alphabetic', '600');
+    if (g.winner) uiText(`${g.label || G.names[g.winner]} won`, x + 52, yy, 12, nameColor(playerColor(g.winner)), 'left', 'alphabetic', '600');
     else uiText('draw — no survivor', x + 52, yy, 12, MUTED);
     uiText(fmtTime(g.time || 0), x + w - 14, yy, 11, MUTED, 'right');
   });
@@ -1623,7 +1660,7 @@ function renderPause() {
   ctx.fillStyle = '#fff'; ctx.strokeStyle = '#ccc'; ctx.lineWidth = 1.5;
   rrect(W / 2 - 280, 300, 560, 150 + R.tanks.length * 22, 12); ctx.fill(); ctx.stroke();
   uiText('PAUSED', W / 2, 370, 34, INK, 'center', 'alphabetic', 'bold');
-  text('Paused — Shift+P to resume, Esc for menu', W / 2, 420, 14, 'rgb(60,60,60)', 'center');
+  text('Paused — Shift+P to resume, Esc for menu, [ ] slow motion', W / 2, 420, 14, 'rgb(60,60,60)', 'center');
   let y = 460;
   for (const t of R.tanks) {
     const k = G.stats.kills[t.id], d = G.stats.deaths[t.id];
@@ -1643,6 +1680,11 @@ function renderResults() {
   const ids = players().sort((p, q) => G.scores[q] - G.scores[p] || G.stats.kills[q] - G.stats.kills[p]);
   uiText('MATCH OVER', W / 2, 150, 40, INK, 'center', 'alphabetic', 'bold');
   const top = G.scores[ids[0]], tied = ids.filter(id => G.scores[id] === top);
+  if (G.teams) {                         // 1-vs-many: side 1 (seat 1) against side 2
+    const a = G.scores[1], b = G.scores[2];
+    uiText(a === b ? `Tie ${a} : ${b}` : `${a > b ? G.teamLabel[1] : G.teamLabel[2]} wins the match  ${a} : ${b}`, W / 2, 190, 18,
+      a === b ? MUTED : nameColor(playerColor(a > b ? 1 : 2)), 'center', 'alphabetic', '600');
+  } else
   uiText(tied.length > 1 ? 'Tie on wins' : `${G.names[ids[0]]} wins the match`, W / 2, 190, 18,
     tied.length > 1 ? MUTED : nameColor(playerColor(ids[0])), 'center', 'alphabetic', '600');
   uiText('WINS', 600, 250, 11, MUTED, 'right', 'alphabetic', 'bold');
@@ -1663,6 +1705,16 @@ function renderResults() {
 }
 
 // 1–8 Player, spread evenly
+// big button under the player counts: opens the 1-vs-many page (versus.html), which also has the normal free-for-all
+const VS_BUTTON = { x: W / 2 - 130, y: 505, w: 260, h: 46 };
+function renderVsButton() {
+  const b = VS_BUTTON, hot = G.vsHover;
+  ctx.save();
+  ctx.fillStyle = hot ? '#1f5f23' : '#2e7d32';
+  ctx.beginPath(); ctx.roundRect ? ctx.roundRect(b.x, b.y, b.w, b.h, 10) : ctx.rect(b.x, b.y, b.w, b.h); ctx.fill();
+  ctx.restore();
+  uiText('1 打多模式  ▶', b.x + b.w / 2, b.y + 30, hot ? 21 : 20, '#fff', 'center', 'alphabetic', 'bold');
+}
 const MENU_ITEMS = SLOTS.map((n, i) => [W * (i + 0.5) / MAX_PLAYERS, 449, n]);
 const MENU_HIT = Math.min(90, W / MAX_PLAYERS / 2 - 2);
 function renderTitle(sub) {
@@ -1679,6 +1731,7 @@ function renderMenu() {
     ctx.restore();
   }
   MENU_ITEMS.forEach(([x, y, n], i) => text(`${n} Player`, x, y, G.menuSel === i ? 23 : 20, 'rgb(60,60,60)', 'center', 'middle'));
+  renderVsButton();
   text('比赛结果只反映这些 AI 在本游戏里的表现，不代表大语言模型综合能力。', W / 2, 600, 10, 'rgb(110,110,110)', 'center');
   text(`作者抖音号：${DOUYIN}`, W / 2, 622, 11, 'rgb(90,90,90)', 'center');
 }
@@ -1877,7 +1930,7 @@ function renderControls() {
 }
 
 // ───────────────────────────── screens & input ─────────────────────────────
-function goMenu() { applyLayout(false); G.screen = 'menu'; G.menuSel = -1; G.ctrlMenu = null; }
+function goMenu() { applyLayout(false); G.screen = 'menu'; G.menuSel = -1; G.ctrlMenu = null; if (G.onMenu) G.onMenu(); }
 function resetMatch() {
   G.scores = perSlot(0);
   G.stats = { kills: perSlot(0), deaths: perSlot(0) };
@@ -1887,6 +1940,7 @@ function resetMatch() {
 function chooseMode(n) {
   G.mode = n;
   resetMatch();
+  if (n >= 2) aiLineup(n);              // every seat starts as a different contest AI; switch seats to human on the setup page
   for (let id = 1; id <= n; id++) if (!humanSeat(id) && !isAISlot(id)) setController(id, defaultAI(id, n));   // seats 5–7 are AI-only
   if (n === 1) {                        // 1 player: you against one contest AI (any but the example bot)
     setController(1, 'human');
@@ -1925,6 +1979,7 @@ function handleClick(x, y) {
   x -= MENU_OX;                           // menus use 965×644 layout coordinates
   const my = y - MENU_OY;
   if (G.screen === 'menu') {
+    if (inBox(x, my, VS_BUTTON)) { if (typeof location !== 'undefined') location.href = 'versus.html'; return; }
     MENU_ITEMS.forEach(([cx, cy, n]) => { if (Math.abs(x - cx) < MENU_HIT && Math.abs(my - cy) < 40) { play('hover'); chooseMode(n); } });
   } else if (G.screen === 'controls') {
     if (G.ctrlMenu) {                     // an open dropdown takes the click
@@ -1959,10 +2014,12 @@ function handleHover(x, y) {
   const sel = items.findIndex(([cx, cy]) => Math.abs(x - cx) < MENU_HIT && Math.abs(my - cy) < 40);
   if (sel !== G.menuSel && sel >= 0) play('hover');
   G.menuSel = sel;
+  G.vsHover = G.screen === 'menu' && inBox(x, my, VS_BUTTON);
   const row = G.screen === 'controls' ? ctrlMenuRows().find(r => inBox(x, my, r)) : null;
   G.ctrlHover = row ? row.name : null;
 }
 
+const SPEEDS = [1, 0.9, 0.8, 0.7, 0.6, 0.5, 0.25, 0.1];   // playback speeds for watching (keys [ and ])
 function frame(dt) {
   G.time += dt;
   if (G.screen === 'controls') {
@@ -1971,7 +2028,25 @@ function frame(dt) {
   } else if (G.screen === 'play') {
     if (G.keysPressed[80] && G.keys[16]) G.paused = !G.paused;  // Shift+P
     if (G.keysPressed[86]) G.showDecisions = !G.showDecisions;   // V: AI decisions panel
-    if (!G.paused) update(Math.min(dt, 1 / 30));
+    // slow motion: [ / - slower, ] / = faster (1× … 0.5×, 0.25×, 0.1×)
+    if (G.keysPressed[219] || G.keysPressed[189]) G.speedIdx = Math.min(SPEEDS.length - 1, (G.speedIdx || 0) + 1);
+    if (G.keysPressed[221] || G.keysPressed[187]) G.speedIdx = Math.max(0, (G.speedIdx || 0) - 1);
+    const speed = SPEEDS[G.speedIdx || 0];
+    if (G.paused) { }
+    else if (speed === 1) update(Math.min(dt, 1 / 30));
+    else {
+      // slowed down, the game still steps in whole 1/60 s frames (fewer of them per second), so the AIs see
+      // exactly the frames they would at full speed; key presses made between two steps are kept for the next one
+      G.slowAcc = Math.min((G.slowAcc || 0) + dt * speed, 1 / 30);
+      G.slowPressed = Object.assign(G.slowPressed || {}, G.keysPressed);
+      G.slowReleased = Object.assign(G.slowReleased || {}, G.keysReleased);
+      while (G.slowAcc >= 1 / 60) {
+        G.slowAcc -= 1 / 60;
+        G.keysPressed = G.slowPressed; G.keysReleased = G.slowReleased;
+        G.slowPressed = {}; G.slowReleased = {};
+        update(1 / 60);
+      }
+    }
   } else if (G.screen === 'results') {
     if (G.keysPressed[13] && G.time - G.resultsAt > 0.5) startGame();   // Enter: rematch
   }
@@ -2084,9 +2159,7 @@ function boot() {
     if (CONTROLLERS[name]) setController(+id, name);
   }
   if (q.get('controls')) chooseMode(clamp(+q.get('controls'), 2, MAX_PLAYERS));
-  // default (added): with no URL options the page opens on the 7-player controls page, every seat a
-  // different AI, all ready — click START / press Enter to begin (Esc goes to the normal menu)
-  else if (!q.get('mode') && !q.get('ai') && aiLineup(MAX_PLAYERS)) chooseMode(MAX_PLAYERS);
+  // with no URL options the page opens on the main menu
   if (q.get('mode')) {
     chooseMode(clamp(+q.get('mode') || 2, 1, MAX_PLAYERS));
     if (q.get('rounds')) G.matchRounds = +q.get('rounds');
@@ -2113,7 +2186,8 @@ return {
   spawnPowerup, SCHEMES, BULLETS, POWERUP_WEAPON, tankById, renderPause, separateTanks, handleClick,
   get INNER() { return INNER; }, TILE, BX, BY, get MENU_OX() { return MENU_OX; }, get MENU_OY() { return MENU_OY; },
   get CANVAS_W() { return CANVAS_W; }, get VH() { return VH; }, get COLS() { return COLS; }, get ROWS() { return ROWS; }, get LAYOUT() { return LAYOUT; }, applyLayout,
-  registerAI, observe, CONTROLLERS, aiLineup,
+  registerAI, observe, CONTROLLERS, aiLineup, setController, aiLabel, contestants, goMenu, respawnTank,
+  get MAX_PLAYERS() { return MAX_PLAYERS; },
 };
 })();
 if (typeof module !== 'undefined') module.exports = TT;
