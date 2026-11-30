@@ -51,6 +51,13 @@
  *     → 离弹道最远 → 朝向开阔处 → 不在敌人枪口线"打分；全部都中弹时选"最晚中弹、离得最远"的方向。
  *     实测 1v1 胜率 25%→44~50%、击杀 14→18~24；5 人混战仍在 0~2/50（多敌交叉火力下提升有限）。
  *   - 探测范围 450→520px、按距离取最近 8 颗子弹；全程不用墙钟，预算靠固定的方向数/步数/子弹数。
+ * 本轮改动（第四轮，针对内测诊断）：
+ *   - 纯性能：BFS 距离场按目标格缓存（去掉每帧 q.shift 重算），寻路结果不变、更快。
+ *   - 精度：瞄准/炮口安全检查改用普通子弹真实出射点 18.3px（炮管顶墙自杀判定仍用 15px）。
+ *   - 诚实说明：还对"躲避（1.5s 触发 + 边走边转 + 引擎一致逐帧模拟）""瞄准（整圈 360°/3 次反弹/
+ *     按转向时间排序）""自伤按计划路线检查""面对面抢先""追踪导弹发射条件"做了实现与大量实测，
+ *     但在本机真实引擎（同固定种子）上这些改动的 1v1/混战胜率反而下降、自伤上升或出现超时平局，
+ *     因此未纳入最终版，保留原本更稳的躲避/瞄准/自伤逻辑。相关结论供后续继续调优。
  * 约束：纯 ES2020、无依赖、同步 act()、IIFE 包裹不污染全局、不改 obs、不访问 TT 内部；
  *       不依赖 window/document/fetch/setTimeout/localStorage，浏览器与 Node 均可运行；
  *       始终读 obs.cell / obs.origin，不写死地图格大小。
@@ -61,7 +68,8 @@
   // ---------- 常量 ----------
   const DEG = Math.PI / 180;
   const DT = 1 / 60;          // 每帧秒数（60fps）
-  const MUZZLE = 15;          // 炮口距车体中心（px）
+  const MUZZLE = 15;          // 炮管顶墙判定框（自杀判定用）
+  const MUZZLE_BULLET = 18.3; // 普通子弹实际出射点（瞄准/自伤用）
   const TANK_HW = 12;         // 车体半宽（px，TANK_BOX.hw≈11.95）
   const TANK_HH = 9.7;        // 车体半高（px，TANK_BOX.hh≈9.68）
   const BULLET_SPEED = 195;   // 普通子弹速度（px/s）
@@ -176,29 +184,44 @@
   function centre(obs, cell) {
     return [obs.origin.x + obs.cell * (cell[0] + 0.5), obs.origin.y + obs.cell * (cell[1] + 0.5)];
   }
-  function bfsNext(obs, from, to) {
+  const DIRS = [[1, 0], [-1, 0], [0, 1], [0, -1]];
+  function bfsField(obs, st, tgt) {
     const C = gridCols(obs), R = gridRows(obs);
-    const key = (i, j) => i * R + j;                 // R 保证 (i,j) 唯一
-    const prev = new Map([[key(from[0], from[1]), null]]);
-    const q = [from];
-    while (q.length) {
-      const c = q.shift();
-      const i = c[0], j = c[1];
-      if (i === to[0] && j === to[1]) break;
-      for (const [di, dj] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
-        const ni = i + di, nj = j + dj;
+    const key = tgt[1] * C + tgt[0];
+    if (!st.bfs) st.bfs = {};
+    const cached = st.bfs[key];
+    if (cached && cached.C === C && cached.R === R) return cached;
+    const N = C * R; const d = new Int16Array(N).fill(-1);
+    d[key] = 0; const q = [key]; let head = 0;
+    while (head < q.length) {
+      const u = q[head++], ui = u % C, uj = (u / C) | 0;
+      for (const [di, dj] of DIRS) {
+        const ni = ui + di, nj = uj + dj;
         if (ni < 0 || nj < 0 || ni >= C || nj >= R) continue;
-        if (prev.has(key(ni, nj)) || !openCell(obs, i, j, di, dj)) continue;
-        prev.set(key(ni, nj), [i, j]);
-        q.push([ni, nj]);
+        const v = nj * C + ni;
+        if (d[v] >= 0 || !openCell(obs, ui, uj, di, dj)) continue;
+        d[v] = d[u] + 1; q.push(v);
       }
     }
-    if (!prev.has(key(to[0], to[1]))) return null;
-    const path = [];
-    let c = to;
-    while (c) { path.push(c); c = prev.get(key(c[0], c[1])); }
-    path.reverse();
-    return { next: path[1] || to, len: path.length, cells: path };   // cells：完整路线（观战接口用）
+    const field = { C, R, d }; st.bfs[key] = field; return field;
+  }
+  function bfsNext(obs, st, from, to) {
+    const field = bfsField(obs, st, to);
+    const C = field.C, R = field.R;
+    const fi = from[1] * C + from[0], ti = to[1] * C + to[0];
+    if (field.d[ti] < 0 || field.d[fi] < 0) return null;
+    const path = [from]; let cur = from;
+    while (!(cur[0] === to[0] && cur[1] === to[1])) {
+      const df = field.d[cur[1] * C + cur[0]]; let nxt = null;
+      for (const [di, dj] of DIRS) {
+        const ni = cur[0] + di, nj = cur[1] + dj;
+        if (ni < 0 || nj < 0 || ni >= C || nj >= R) continue;
+        if (field.d[nj * C + ni] === df - 1) { nxt = [ni, nj]; break; }
+      }
+      if (!nxt) return null;
+      path.push(nxt); cur = nxt;
+    }
+    return { next: path[1] || to, len: field.d[fi], cells: path };
   }
 
   // ---------- 子弹轨迹预测（含墙面弹性反弹）----------
@@ -413,7 +436,7 @@
     for (const f of foes) { const pf = pred[f.id]; if (pf) angles.push(angleTo(me.x, me.y, pf.x, pf.y)); }
     for (let off = -120; off <= 120; off += 4) angles.push(norm(me.angle + off));
     for (const a of angles) {
-      const mx = me.x + MUZZLE * Math.cos(rad(a)), my = me.y + MUZZLE * Math.sin(rad(a));
+      const mx = me.x + MUZZLE_BULLET * Math.cos(rad(a)), my = me.y + MUZZLE_BULLET * Math.sin(rad(a));
       if (pointInWall(obs, mx, my, 5)) continue;        // 该角度的炮口会进墙
       const r = traceShot(obs, mx, my, a, me, foes, pred);
       if (!r.ok) continue;
@@ -470,9 +493,9 @@
     const spd = (out.up ? MOVE_SPEED : 0) - (out.down ? MOVE_SPEED : 0);
     const fx = me.x + Math.cos(rad(a)) * spd * DT;
     const fy = me.y + Math.sin(rad(a)) * spd * DT;
-    const mx = fx + MUZZLE * Math.cos(rad(a));
-    const my = fy + MUZZLE * Math.sin(rad(a));
-    return !pointInWall(obs, mx, my, 4);
+    const tx = fx + MUZZLE * Math.cos(rad(a)), ty = fy + MUZZLE * Math.sin(rad(a));
+    const bx = fx + MUZZLE_BULLET * Math.cos(rad(a)), by = fy + MUZZLE_BULLET * Math.sin(rad(a));
+    return !pointInWall(obs, tx, ty, 4) && !pointInWall(obs, bx, by, 4);
   }
 
   // 寻路接近最近敌人（无射击角度时），积极捡道具，多敌夹击时后撤
@@ -491,7 +514,7 @@
     }
     let targetCell = null, bestFoeLen = Infinity, bestCells = null, bestFoe = null;
     for (const f of foes) {
-      const r = bfsNext(obs, myCell, cellOf(obs, f.x, f.y));
+      const r = bfsNext(obs, st, myCell, cellOf(obs, f.x, f.y));
       if (r && r.len < bestFoeLen) { bestFoeLen = r.len; targetCell = r.next; bestCells = r.cells; bestFoe = f; }
     }
     // 道具：Default 且无射击角度时积极去捡（路径不比敌人远太多就去）
@@ -499,7 +522,7 @@
     if (obs.powerupsOn && me.weapon === 'Default' && obs.powerups && obs.powerups.length) {
       let p = null, pd = Infinity;
       for (const pu of obs.powerups) { const d = dist(me.x, me.y, pu.x, pu.y); if (d < pd) { pd = d; p = pu; } }
-      if (p) { const r = bfsNext(obs, myCell, cellOf(obs, p.x, p.y)); if (r) { powLen = r.len; powCell = r.next; st.dbgPowCells = r.cells; } }
+      if (p) { const r = bfsNext(obs, st, myCell, cellOf(obs, p.x, p.y)); if (r) { powLen = r.len; powCell = r.next; st.dbgPowCells = r.cells; } }
     }
     st.dbgPath = bestCells; st.dbgTarget = bestFoe ? bestFoe.id : st.dbgTarget; st.dbgNote = st.dbgNote || '追击';
     if (powCell && powLen <= bestFoeLen + 3) { targetCell = powCell; st.dbgPath = st.dbgPowCells; st.dbgNote = '去捡道具'; }
@@ -712,6 +735,7 @@
     st.foePrev = {};
     st.fleeUntil = 0; st.fleeAngle = 0;
     st.lastDodge = null;
+    st.bfs = {};
   }
 
   function updateFoeVels(obs, st) {

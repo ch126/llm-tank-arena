@@ -1,16 +1,15 @@
 /*
- * 本轮把避弹延长到 3.6 秒、最多追踪 48 次反弹；真实弹道优先，瞄准时主动离开敌方炮线。
- * 破片引爆检查 400px 射程与掩体，并记住爆炸危险区；死亡射线按穿墙追踪路径检查自身和后续移动。
- * 固定候选数与模拟步数，不使用墙钟预算；兼容动态地图尺寸、旧快照及 2–6 辆坦克。
+ * 近距对枪优先保住能立即打出的直射角，同时比较前进、倒车与转向脱离炮线的路线。
+ * 逐帧模拟未来 1.4 秒的车身运动，较远的回弹用于评估落点。用平滑速度预瞄，三车残局主动追击。
  */
 (function () {
   'use strict';
-  const D = Math.PI / 180, STEP = 0.075, HORIZON = 3.6, MOVE_STEPS = 48;
+  const D = Math.PI / 180, STEP = 0.075, HORIZON = 3.6;
   const MUZZLE = { Default: 18.3, Tribullet: 18.3, GatlingGun: 16.8, FragBomb: 18.9, HomingMissile: 19.2, RCMissile: 22.7 };
   // 勇气参数（后加，用户要求"别当怯战蜥蜴"）：
   // 只在 ≥3 个敌人时才找掩体；超过 IDLE_HUNT 秒没开枪就放弃掩体直接追猎；
   // 掩体选在离最近敌人约 STRIKE 格的位置（打得到），而不是越远越好。
-  const BRAVE = { guardMinEnemies: 2, IDLE_HUNT: 4, STRIKE: 4 };   // 回调过一次：太猛死得多
+  const BRAVE = { guardMinEnemies: 3, IDLE_HUNT: 4, STRIKE: 4 };   // 回调过一次：太猛死得多
   const clamp = (x, a, b) => Math.max(a, Math.min(b, x));
   const diff = (a, b) => ((a - b + 540) % 360 + 360) % 360 - 180;
   const angle = (x, y) => Math.atan2(y, x) / D;
@@ -105,8 +104,9 @@
     return true;
   }
 
-  function bodyClear(x, y, a, walls) {
+  function bodyContact(x, y, a, walls) {
     const c = Math.cos(a * D), s = Math.sin(a * D);
+    x -= 0.45*c; y -= 0.45*s;
     const ex = Math.abs(c) * 12 + Math.abs(s) * 9.7;
     const ey = Math.abs(s) * 12 + Math.abs(c) * 9.7;
     for (let i = 0; i < walls.length; i++) {
@@ -115,10 +115,16 @@
       if (Math.abs(dx) >= wx + ex || Math.abs(dy) >= wy + ey) continue;
       if (Math.abs(dx * c + dy * s) >= 12 + Math.abs(c) * wx + Math.abs(s) * wy) continue;
       if (Math.abs(-dx * s + dy * c) >= 9.7 + Math.abs(s) * wx + Math.abs(c) * wy) continue;
-      return false;
+      const axes = [[1,0,wx+ex-Math.abs(dx)], [0,1,wy+ey-Math.abs(dy)],
+        [c,s,12+Math.abs(c)*wx+Math.abs(s)*wy-Math.abs(dx*c+dy*s)],
+        [-s,c,9.7+Math.abs(s)*wx+Math.abs(c)*wy-Math.abs(-dx*s+dy*c)]];
+      const axis=axes.reduce((best,v)=>v[2]<best[2]?v:best);
+      const sign=dx*axis[0]+dy*axis[1]>0?-1:1;
+      return {nx:axis[0]*sign,ny:axis[1]*sign,depth:axis[2]};
     }
-    return true;
+    return null;
   }
+  function bodyClear(x,y,a,walls){return !bodyContact(x,y,a,walls);}
 
   function cellOf(p, g) {
     return clamp(Math.floor((p.x - g.ox) / g.c), 0, g.cols - 1) + g.cols * clamp(Math.floor((p.y - g.oy) / g.c), 0, g.rows - 1);
@@ -292,9 +298,12 @@
           const rvx = p.vx - evx, rvy = p.vy - evy;
           const t = clamp(-(dx * rvx + dy * rvy) / (rvx * rvx + rvy * rvy || 1), 0, hi - lo);
           const miss = Math.hypot(dx + rvx * t, dy + rvy * t);
-          if (miss > 12) continue;
+          const ec=Math.cos(e.angle*D),es=Math.sin(e.angle*D);
+          const mx=dx+rvx*t,my=dy+rvy*t;
+          if(Math.abs(mx*ec+my*es)>14 || Math.abs(my*ec-mx*es)>11.5)continue;
+          if((i>=2 || lo+t>1.2) && miss>5)continue;
           const when = lo + t;
-          const score = 90 + (v.priority||0) - when * 22 - i * 12 - miss * 2;
+          const score = 90 + (v.priority||0) - when * 30 - i * 15 - miss * 2;
           if (!best || score > best.score) best = { angle: a, score, id:e.id, time: when, miss, path, bounce: i };
         }
       }
@@ -360,87 +369,83 @@
     return {segments,safe:false};
   }
 
-  function chooseMove(me, goal, aim, tracks, obs, state) {
+  const NEAR_FRAMES=84;
+  function pose(me,state){
+    return {x:me.x,y:me.y,a:me.angle,m:state.motionAngle??me.angle,s:me.speed||0,drive:state.lastDrive||0};
+  }
+  function stepCar(p,drive,turn,g) {
+    if(turn){p.a+=4*turn;p.m=p.a;}
+    const walls=g.near[cellOf(p,g)];
+    function push(hit){
+      for(let i=0;hit && i<6;i++){
+        p.x+=hit.nx*(hit.depth+0.05);p.y+=hit.ny*(hit.depth+0.05);
+        hit=bodyContact(p.x,p.y,p.a,walls);
+      }
+    }
+    if(turn)push(bodyContact(p.x,p.y,p.a,walls));
+    if(drive!==p.drive)p.s=p.drive?0:125*drive;
+    p.drive=drive;p.s=clamp(p.s+drive*200/60,-125,125);
+    const delta=diff(p.a,p.m),rec=200/60+Math.max(0,Math.abs(delta)-90);
+    p.m+=clamp(delta,-rec,rec);
+    const vx=Math.cos(p.m*D)*p.s,vy=Math.sin(p.m*D)*p.s;
+    const hit=bodyContact(p.x+vx/60,p.y+vy/60,p.a,walls);
+    if(!hit){p.x+=vx/60;p.y+=vy/60;return;}
+    const dot=vx*hit.nx+vy*hit.ny,rx=vx-2*dot*hit.nx,ry=vy-2*dot*hit.ny;
+    p.m=angle(rx,ry);p.s=Math.abs(p.s)*0.1;p.x+=rx/60;p.y+=ry/60;
+    push(bodyContact(p.x,p.y,p.a,walls));
+  }
 
-    const buckets = Array.from({length:MOVE_STEPS},()=>[]);
-    for (const p of tracks) for (let k=Math.max(0,Math.floor(p.t0/STEP));k<=Math.min(MOVE_STEPS-1,Math.floor(p.t1/STEP));k++) buckets[k].push(p);
-    const candidates=state.moveCandidates || [];
-    // 比较持续执行的前进、倒车和停车动作。
-    if (!state.moveCandidates){
+  // 先模拟计划动作。仅当短期路线危险时才展开候选，远期回弹只影响落点得分。
+  function chooseMove(me,goal,tracks,obs,state,base,turnFrames,shotReady){
+    const frames=Array.from({length:NEAR_FRAMES},()=>[]), later=[];
+    for(const p of tracks){
+      if(p.t1>NEAR_FRAMES/60)later.push(p);
+      for(let k=Math.max(0,Math.floor(p.t0*60));k<Math.min(NEAR_FRAMES,Math.ceil(p.t1*60));k++){
+        const t=clamp((k+0.5)/60,p.t0,p.t1)-p.t0;
+        frames[k].push({x:p.x+p.vx*t,y:p.y+p.vy*t,r:p.r+2,forecast:p.speculative});
+      }
+    }
+    function rollout(drive,turn,n,after){
+      const p=pose(me,state);let risk=0,soon=0,late=0;
+      for(let k=0;k<NEAR_FRAMES;k++){
+        stepCar(p,k<n?drive:after,k<n?turn:0,state.g);
+        const c=Math.cos(p.a*D),s=Math.sin(p.a*D);
+        for(const b of frames[k]){
+          const dx=b.x-p.x,dy=b.y-p.y;
+          if(Math.abs(dx)>34 || Math.abs(dy)>34)continue;
+          const gap=Math.hypot(Math.max(0,Math.abs(dx*c+dy*s+0.45)-12),Math.max(0,Math.abs(dy*c-dx*s)-9.7))-b.r;
+          if(gap<8){
+            const cost=(gap<1?3000:8-gap)/(1+k/18);
+            risk+=cost;if(!b.forecast && k<24)soon+=cost;
+          }
+        }
+        if(k%6===0){
+          for(const m of obs.mines||[])if(m.armed && distance(p,m)<30 && !(m.owner===me.id && distance(me,m)<23))risk+=3000;
+          for(const b of state.blasts||[])if((state.frame+k)/60<b.until && !blastSafe(p,b,state.g.walls))risk+=3000;
+          if((state.frame+k)/60<state.rayUntil)for(const seg of state.raySegments||[])if(segmentDistance(p.x,p.y,seg)<22)risk+=3500;
+        }
+      }
+      for(const b of later){
+        const t=clamp(((p.x-b.x)*b.vx+(p.y-b.y)*b.vy)/(b.vx*b.vx+b.vy*b.vy||1),Math.max(0,NEAR_FRAMES/60-b.t0),b.t1-b.t0);
+        if(Math.hypot(b.x+b.vx*t-p.x,b.y+b.vy*t-p.y)<24)late+=12;
+      }
+      const score=risk+late+distance(p,goal)*0.2+(state.exposed?Math.max(0,45-distance(p,me))*3:0)
+        -(shotReady && !turn && soon<100?60:0);
+      return {drive,turn:n?turn:0,risk:soon,score,urgent:risk>0};
+    }
+    let best=rollout(base.drive,base.turn,turnFrames,base.drive);
+    if(!best.urgent && !state.exposed && state.stuck<0.5)return best;
+    const urgent=best.urgent || state.exposed;
     for(const drive of [1,-1]){
-      for(const offset of [0,-24,24,-52,52,-84,84,-120,120]){
-        candidates.push({drive,offset});
+      for(const turn of [-1,0,1])for(const n of turn?[7,18]:[12]){
+        const v=rollout(drive,turn,n,drive);if(v.score<best.score)best=v;
+      }
+      for(const turn of [-1,1]){
+        const v=rollout(drive,turn,12,0);if(v.score<best.score)best=v;
       }
     }
-      candidates.push({drive:0,offset:0});
-      state.moveCandidates=candidates;
-    }
-    candidates[candidates.length-1].offset=aim===null?0:diff(aim,me.angle);
-    let best=null;
-    for(const action of candidates){
-      const steer=Math.abs(action.offset)>2?Math.sign(action.offset):0;
-      const command=action.drive;
-      let x = me.x, y = me.y, a = me.angle, risk = 0, realRisk = 0, collisions = 0;
-      let speed = action.drive === 0 ? 0 : state.lastDrive && state.lastDrive !== action.drive ?
-        action.drive * 200 / 60 : action.drive * 125;
-      for (let k = 0; k < MOVE_STEPS; k++) {
-        const t0 = k * STEP, t1 = t0 + STEP;
-        let heading=me.angle+action.offset;
-        let drive=action.drive;
-        if(k>=16 && drive!==0) {
-          const dest=state.plan ? state.plan.destination : goal;
-          const waypoint=route({x,y},dest,state.g).point;
-          heading=angle(waypoint.x-x,waypoint.y-y)+(drive<0?180:0);
-          if(Math.abs(diff(heading,a))>35 || distance({x,y},dest)<5)drive=0;
-        }
-        const delta=diff(heading,a);
-        a+=clamp(delta,-240*STEP,240*STEP);
-        if(!drive)speed=0;
-        const ca=Math.cos(a*D),sa=Math.sin(a*D);
-        let nx = x + ca * speed * STEP;
-        let ny = y + sa * speed * STEP;
-        if (!bodyClear(nx, ny, a, state.g.near[cellOf({x:nx,y:ny},state.g)])) { nx = x; ny = y; speed = 0; collisions += 1; }
-        speed = clamp(speed + drive * 200 * STEP, -125, 125);
-        const vx = (nx - x) / STEP, vy = (ny - y) / STEP;
-        for (const p of buckets[k]) {
-          const lo = Math.max(t0, p.t0), hi = Math.min(t1, p.t1);
-          if (hi < lo) continue;
-          const rx = p.x + p.vx * (lo - p.t0) - x - vx * (lo - t0);
-          const ry = p.y + p.vy * (lo - p.t0) - y - vy * (lo - t0);
-          const ux = p.vx - vx, uy = p.vy - vy;
-          const dt = clamp(-(rx * ux + ry * uy) / (ux * ux + uy * uy || 1), 0, hi - lo);
-          const dx = rx + ux * dt, dy = ry + uy * dt;
-          const c = ca, s = sa;
-          const bx = Math.max(0, Math.abs(dx * c + dy * s) - 12);
-          const by = Math.max(0, Math.abs(-dx * s + dy * c) - 9.7);
-          const gap = Math.sqrt(bx*bx + by*by) - p.r;
-          let penalty = 0;
-          if (gap < 2) penalty = (16000 + (2 - gap) * 1000) / ((0.17 + lo)*(0.17 + lo));
-          else if (gap < 13) penalty = (13 - gap) * 10 / (0.4 + lo);
-          risk += penalty * (p.speculative ? 0.18 : 1);
-          if (!p.speculative) realRisk += penalty;
-        }
-        for (const m of obs.mines || []) {
-          if (!m.armed && m.owner === me.id) continue;
-          if (m.owner === me.id && distance(me, m) < 23 && Math.hypot(nx - m.x, ny - m.y) < 23) continue;
-          if (Math.hypot(nx - m.x, ny - m.y) < 32) risk += 9000 / (0.5 + t0);
-        }
-        for (const blast of state.blasts || []) {
-          if (state.frame/60 + t0 < blast.until && !blastSafe({x:nx,y:ny},blast,state.g.walls)) risk += 18000/(0.5+t0);
-        }
-        for (const seg of state.raySegments || []) {
-          if (state.frame/60+t0 < state.rayUntil && segmentDistance(nx,ny,seg)<22) risk += 50000/(0.2+t0);
-        }
-        x = nx; y = ny;
-      }
-      let score = -risk - collisions * 9 - Math.hypot(x - goal.x, y - goal.y) * 0.8;
-      if (aim !== null) score -= Math.abs(diff(aim,me.angle+action.offset))*0.38;
-      if (action.drive === 0) score -= state.exposed ? 320 : 35;
-      if (state.lastDrive === action.drive && state.lastTurn === steer) score += 3;
-      if (state.stuck > 0.65 && action.drive === -1) score += 45;
-      if (!best || score > best.score) best = { drive:command, turn:steer, score, risk:realRisk };
-    }
-    return best;
+    const reverse=rollout(-1,0,10,1);if(reverse.score<best.score)best=reverse;
+    best.urgent=urgent;return best;
   }
 
   TT.registerAI('chatgpt', {
@@ -450,24 +455,24 @@
       const out = empty();
       if (!obs || !state) return out;
       const tanks = obs.tanks || [], me = tanks.find(t => t.id === obs.me);
-      if (!me || !me.alive) return out;
+      if (!me || !me.alive) {state.debug={path:[],target:null,note:'已离场'};return out;}
       state.frame = state.g && state.round===obs.round ? state.frame+1 : 0;
       const now=state.frame/60;
       if (!state.g || state.round !== obs.round || now < (state.time || 0)) {
         state.g = graph(obs); state.round = obs.round; state.history = {};
-        state.shot = -100; state.pressed = false; state.nextAim = 0;
+        state.motionAngle=me.angle; state.lastDrive=0; state.shot = -100; state.pressed = false; state.nextAim = 0;
         state.aim = null; state.plan=null; state.stuck=0; state.blasts=[]; state.raySegments=[]; state.rayCharge=null;
       }
       if ((obs.cols || 9) !== state.g.cols || (obs.rows || 9) !== state.g.rows || (obs.walls||[]).length !== state.g.wallCount || (obs.cell && obs.cell!==state.g.c) || (obs.origin && (obs.origin.x!==state.g.ox || obs.origin.y!==state.g.oy))) { state.g=graph(obs); state.plan=null; state.aim=null; state.nextAim=0; }
       const dt = 1 / 60; // 快照时间只精确到 0.1 秒，位移却每帧更新。
       const enemies = tanks.filter(t => t.alive && t.id !== me.id), velocity = {};
-      if(enemies.length>1)state.startedCrowded=true;
       for (const e of enemies) {
         const old = state.history[e.id];
         velocity[e.id] = old ? { x: clamp((e.x - old.x) / dt, -125, 125), y: clamp((e.y - old.y) / dt, -125, 125) } : { x: 0, y: 0 };
         const v=velocity[e.id];
+        if(old){v.x=0.45*v.x+0.55*old.vx;v.y=0.45*v.y+0.55*old.vy;}
         v.stop=Math.min(0.65, hitWall(e.x,e.y,v.x,v.y,0.65,14,state.g.walls).t);
-        state.history[e.id] = { x: e.x, y: e.y };
+        state.history[e.id] = { x: e.x, y: e.y, vx:v.x, vy:v.y };
       }
       if (state.position && state.lastDrive && distance(me, state.position) < 0.3) state.stuck += dt;
       else state.stuck = Math.max(0, state.stuck - dt * 2);
@@ -488,7 +493,7 @@
           const d = diff(angle(p.x - missile.x, p.y - missile.y), missile.angle);
           out.left = d < -2; out.right = d > 2;
         }
-        state.pressed = false; return out;
+        state.debug={path:[],target:target?.id??null,note:'引导导弹'};state.pressed = false; return out;
       }
       if (!state.plan || state.frame%16===0 || state.count!==enemies.length || state.weapon!==me.weapon) {
         state.plan=strategy(me,enemies,obs,state,target); state.count=enemies.length; state.weapon=me.weapon;
@@ -520,7 +525,7 @@
         state.rayUntil=now+0.7; state.rayCharge=null;
       }
       const exposed=enemies.filter(e=>distance(e,me)<310 && visible(e,me,walls));
-      state.exposed=exposed.some(e=>e.canFire && Math.abs(diff(e.angle,angle(me.x-e.x,me.y-e.y)))<32);
+      state.exposed=false;
       const crossfire=id=>multi && exposed.some(e=>e.id!==id && (distance(me,e)<150 ||
         Math.abs(diff(e.angle,angle(me.x-e.x,me.y-e.y)))<45));
       if (!enemies.length || (state.aim && ((multi && (crossfire(state.aim.id) || state.aim.time>(exposed.length===1?1.8:1.1))) ||
@@ -547,12 +552,13 @@
       // 预判近处敌人下一帧直射，避免等到子弹出现才离开射线。
       for (const e of enemies) {
         const dx = me.x - e.x, dy = me.y - e.y, dist = Math.hypot(dx, dy);
-        if (dist > 330 || dist < 1 || !e.canFire) continue;
+        if (dist > 300 || dist < 1) continue;
         const a = e.angle * D, c = Math.cos(a), s = Math.sin(a);
         if (dx*c + dy*s < 0 || Math.abs(dx*s - dy*c) > 28) continue;
         const h = hitWall(e.x, e.y, c, s, dist, 3.5, walls);
         if (h.axis) continue;
-        for (const delay of [0.04, 0.34, 0.64]) tracks.push({ x: e.x+18*c, y: e.y+18*s, vx: 195*c, vy: 195*s, r: 3.5, t0: delay, t1: delay+(dist+50)/195, speculative:true });
+        state.exposed=true;
+        for (const delay of [e.canFire?0:0.1, 0.35]) tracks.push({ x: e.x+18*c, y: e.y+18*s, vx: 195*c, vy: 195*s, r: 3.5, t0: delay, t1: delay+(dist+50)/195, speculative:true });
       }
       let desired = angle(goal.x-me.x, goal.y-me.y);
       let drive = 1;
@@ -566,49 +572,30 @@
       const error = diff(desired,me.angle);
       if (Math.abs(error)>24 || distance(me,goal)<3) drive = 0;
       let move = {drive, turn: Math.abs(error)>2 ? Math.sign(error) : 0, risk:0};
-      // 预定动作转向后才移动，不能用当前朝向的直线代替。
-      let urgent = false;
-      if (tracks.length) {
-        let x=me.x,y=me.y,a=me.angle;
-        let speed=drive===0?0:state.lastDrive && state.lastDrive!==drive?drive*200/60:drive*125;
-        for(let t0=0;t0<HORIZON && !urgent;t0+=STEP){
-          const t1=t0+STEP;
-          a+=clamp(diff(desired,a),-240*STEP,240*STEP);
-          let nx=x+Math.cos(a*D)*speed*STEP,ny=y+Math.sin(a*D)*speed*STEP;
-          if(!bodyClear(nx,ny,a,state.g.near[cellOf({x:nx,y:ny},state.g)])){nx=x;ny=y;speed=0;}
-          speed=clamp(speed+drive*200*STEP,-125,125);
-          for(const p of tracks){
-            const lo=Math.max(t0,p.t0),hi=Math.min(t1,p.t1);
-            if(hi<lo)continue;
-            const vx=(nx-x)/STEP,vy=(ny-y)/STEP;
-            const rx=p.x+p.vx*(lo-p.t0)-x-vx*(lo-t0),ry=p.y+p.vy*(lo-p.t0)-y-vy*(lo-t0);
-            const ux=p.vx-vx,uy=p.vy-vy,dt=clamp(-(rx*ux+ry*uy)/(ux*ux+uy*uy||1),0,hi-lo);
-            if((rx+ux*dt)**2+(ry+uy*dt)**2<(23+p.r)**2){urgent=true;break;}
-          }
-          x=nx;y=ny;
-        }
-      }
-      if (urgent || state.exposed || (state.blasts||[]).length || (state.raySegments||[]).length || state.stuck>0.5 || (obs.mines || []).some(m=>distance(me,m)<80)) {
-        move = chooseMove(me,goal,aiming,tracks,obs,state);
-      }
-      let fire = false;
-      const nextAngle = me.angle + move.turn * 4;
-      const changed=state.lastDrive && state.lastDrive!==move.drive;
-      const speed=move.drive===0?0:changed?move.drive*200/60:state.lastDrive===move.drive?
-        clamp((me.speed||0)+move.drive*200/60,-125,125):125*move.drive;
-      let nextMe={x:me.x+Math.cos(nextAngle*D)*speed/60,y:me.y+Math.sin(nextAngle*D)*speed/60,weapon:me.weapon};
-      if (!bodyClear(nextMe.x,nextMe.y,nextAngle,state.g.near[cellOf(nextMe,state.g)])) nextMe=me;
+      const duel=me.weapon==='Default' && me.canFire && !state.pressed && exposed.some(e=>distance(e,me)<=300 &&
+        Math.abs(diff(me.angle,angle(e.x-me.x,e.y-me.y)))<6);
+      if(duel)move.turn=0;
+      if(tracks.length || state.stuck>0.5 || obs.mines?.length || state.blasts.length || state.raySegments.length)
+        move=chooseMove(me,goal,tracks,obs,state,move,move.turn?Math.ceil(Math.abs(error)/4):0,duel);
+      const urgent=!!move.urgent;
+      let fire=false;
+      const nextMe=pose(me,state);
+      stepCar(nextMe,move.drive,move.turn,state.g);
+      state.motionAngle=nextMe.m;
+      nextMe.weapon=me.weapon;
+      const nextAngle=nextMe.a;
       const actual = aimScore(nextMe, nextAngle, enemies, walls, velocity, me.weapon === 'FragBomb' ? 127.3 : 195);
       const muzzleSafe = clear(nextMe.x + Math.cos(nextAngle * D) * 15, nextMe.y + Math.sin(nextAngle * D) * 15, 7, walls);
       const ready=!state.pressed && (me.weapon!=='Default' || me.canFire===true);
       const safe=(off,speed,r,life)=>safeShot(nextMe,nextAngle,speed,r,move,destination,state.g,walls,own.length,life,off);
-      const opening=actual && actual.score>10 && muzzleSafe && move.risk<5000 && !crossfire(actual.id) &&
+      const quick=actual && me.weapon==='Default' && actual.bounce===0 && actual.time<1.45 && actual.miss<8;
+      const opening=actual && actual.score>10 && muzzleSafe && move.risk<5000 && (quick || (!crossfire(actual.id) &&
         (!multi || !enemies.some(e=>e.id!==actual.id && distance(e,nextMe)<state.g.c*3 &&
-          Math.abs(diff(e.angle,angle(nextMe.x-e.x,nextMe.y-e.y)))<35 && visible(e,nextMe,walls)));
+          Math.abs(diff(e.angle,angle(nextMe.x-e.x,nextMe.y-e.y)))<35 && visible(e,nextMe,walls)))));
       if(opening && ready && own.length<(multi?(exposed.length===1?4:2):actual.time<0.85?6:4)) {
-        // 即使预计会命中也检查完整寿命，敌人可能及时躲开。
+        // 清晰直射保留命中后 1 秒的回弹检查，其他角度检查完整寿命。
         fire=safe(0,me.weapon==='FragBomb'?127.3:195,me.weapon==='FragBomb'?5:3.5,
-          me.weapon==='FragBomb'?5:10);
+          me.weapon==='FragBomb'?5:quick?actual.time+1:10);
       }
       const weapon = me.weapon || 'Default';
       if (weapon === 'DeathRay') {
@@ -644,7 +631,7 @@
           cur=row.first[end]; const p=center(cur,g); path.push([p.x,p.y]);
         }
         if(destination && destination!==me) path.push([destination.x,destination.y]);
-        const note=urgent?'躲子弹':state.plan.pickup?'去捡道具':aiming!==null?(fire?'开火！':'瞄准中')
+        const note=fire?'开火！':urgent?'躲子弹':state.plan.pickup?'去捡道具':aiming!==null?'瞄准中'
           :state.plan.guarding?'去掩体':target?'追击':'巡逻';
         state.debug={path,target:target?target.id:null,note};
       }

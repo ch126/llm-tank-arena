@@ -67,9 +67,9 @@ const names = Object.keys(fileOf);
 console.log(`AIs: ${names.map(n => `${n} (${fileOf[n]})`).join(', ')}`);
 
 function play(slots, seconds, wide, powerups = true) {
-  for (const id of [1, 2, 3, 4, 5, 6, 7, 8, 9]) G.controllers[id] = slots[id - 1] || 'human';
   G.powerupsOn = powerups; G.wide = wide;
-  TT.chooseMode(slots.length);
+  TT.chooseMode(slots.length);                // fills every seat with the default AI line-up …
+  for (const id of [1, 2, 3, 4, 5, 6, 7, 8, 9]) G.controllers[id] = slots[id - 1] || 'human';   // … so set the seats after it
   G.matchRounds = 0;
   G.keys = {}; G.keysPressed = {}; G.keysReleased = {};
   TT.startGame();
