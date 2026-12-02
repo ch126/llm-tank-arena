@@ -15,9 +15,6 @@
 <script src="game.js"></script>
 <!-- AI controllers: each file calls TT.registerAI(name, {act(obs)}). Missing files are skipped.
      To add one, put ai/<name>.js in the folder and add <name> to this list. -->
-<script>
-  for (const n of ['chaser', 'chatgpt', 'claude', 'gemini', 'deepseek', 'doubao', 'grok', 'qwen', 'sonnet', 'fable'])
-    document.write(`<script src="ai/${n}.js" onerror="this.remove()"><\/script>`);
-</script>
+<script src="ai-loader.js"></script>
 </body>
 </html>

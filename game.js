@@ -1799,7 +1799,7 @@ function aiLineup(n) {
 }
 const isAISlot = id => G.controllers[id] !== 'human' && !!CONTROLLERS[G.controllers[id]];
 // display names for registered AIs (the registered id stays the same for URLs and the tournament scripts)
-const AI_LABEL = { claude: 'Opus 5.5', chatgpt: '6.2 Astra', gemini: 'Gemini v4 Hyd', deepseek: 'Deepseekv4.1f', doubao: 'Doubao 2.1', grok: 'Grok 4.7', 'sonnet5.5': 'Sonnet 5.5', qwen: 'Qwen', fable: 'Fable 5.2' };
+const AI_LABEL = { claude: 'Opus 5.5', chatgpt: '6.2 Astra', gemini: 'Gemini v4 Hyd', deepseek: 'Deepseekv4.1f', doubao: 'Doubao 2.1', grok: 'Grok 4.7', 'sonnet5.5': 'Sonnet 5.5', qwen: 'Qwen', fable: 'Fable 5.2', fablev2: 'Fable v2' };
 const aiLabel = name => AI_LABEL[name] || name;
 const aiName = (name, id) => aiLabel(name);   // no seat-number suffix (removed on request)
 // default tank colour per AI, taken from each vendor's logo (UserR/G/B percent, like COLORS)
@@ -1812,6 +1812,7 @@ const AI_TANK_COLOR = {
   grok:     [12, 12, 12],   // Grok black         #1F1F1F
   'sonnet5.5': [91, 69, 48], // Sonnet apricot  #E8B07A (lighter than Opus so the two Anthropic tanks differ)
   qwen:     [48, 25, 89],   // Qwen violet      #7B3FE3 (deeper than Gemini's lavender)
+  fablev2:  [18, 72, 80],   // Fable v2 cyan
   fable:    [12, 65, 53],   // Fable teal       #1FA687 (a hue no other AI uses)
 };
 const sameColor = (a, b) => !!a && !!b && a.every((v, i) => Math.abs(v - b[i]) < 0.5);

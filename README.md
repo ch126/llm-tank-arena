@@ -51,6 +51,7 @@ URL 参数：`?mode=2&ai=2:gemini` 直接开一局；`&input=1:mouse` 指定操�
 | `ai/sonnet.js` | `sonnet5.5` | 同上 |
 | `ai/qwen.js` | `qwen` | 同上 |
 | `ai/fable.js` | `fable` | 同上 |
+| `ai/fablev2.js` | `fablev2` | Fable 的改进版，保留旧版，可在 AI 下拉框选择 |
 | `ai/chaser.js` | `chaser` | 示例 AI：追着最近的敌人开火 |
 
 每个模型拿到的是完全相同的题目（[prompts/PROMPT_template.md](prompts/PROMPT_template.md)，`{{NAME}}` 换成各自的名字），交回一个 JS 文件。`prompts/` 里还有后续几轮改进时发给模型的补充说明。
@@ -70,7 +71,7 @@ TT.registerAI('myai', {
 });
 ```
 
-`obs` 的完整字段、物理参数和规则都写在 [prompts/PROMPT_template.md](prompts/PROMPT_template.md) 里。把文件放进 `ai/`，再把名字加到 `index.html` 的加载列表里即可。
+`obs` 的完整字段、物理参数和规则都写在 [prompts/PROMPT_template.md](prompts/PROMPT_template.md) 里。把文件放进 `ai/`，再把名字加到 `ai-loader.js` 的共享加载列表里即可，普通对战和 1 打多页面都会加载。
 
 ## 工具（Node 18+）
 

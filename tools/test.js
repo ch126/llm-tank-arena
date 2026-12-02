@@ -196,5 +196,36 @@ warnings.length = 0;
   G.onKill = null; G.teams = null; G.lives = Object.fromEntries([1, 2, 3, 4, 5, 6, 7, 8, 9].map(i => [i, 1]));
 }
 
+// Shared browser loader must expose every shipped AI on both pages.
+{
+  const vm = require('vm'), loaded = [];
+  vm.runInNewContext(fs.readFileSync(path.join(ROOT, 'ai-loader.js'), 'utf8'), {
+    document: { write: html => {
+      const match = html.match(/src="([^"]+)"/);
+      check(!!match, 'AI loader emits a script source');
+      if (match) vm.runInNewContext(fs.readFileSync(path.join(ROOT, match[1]), 'utf8'), {
+        TT: { registerAI: name => loaded.push(name) }, console,
+      });
+    } },
+  });
+  for (const page of ['index.html', 'versus.html']) {
+    check(fs.readFileSync(path.join(ROOT, page), 'utf8').includes('<script src="ai-loader.js"></script>'), `${page}: shared AI loader`);
+  }
+  for (const name of names) check(loaded.includes(name), `browser loader includes ${name}`);
+  warnings.length = 0;
+  for (const lone of [true, false]) {
+    G.mode = 3; G.teams = {1: 1, 2: 2, 3: 2};
+    G.controllers[1] = lone ? 'fablev2' : 'chaser';
+    G.controllers[2] = lone ? 'chaser' : 'fablev2';
+    G.controllers[3] = 'chaser';
+    TT.startGame();
+    check(TT.tankById(lone ? 1 : 2).ctrl.name === 'fablev2', 'Fable v2 assigned in 1-vs-many');
+    for (let f = 0; f < 600; f++) TT.frame(1 / 60);
+    TT.render();
+  }
+  check(!warnings.length, `Fable v2 1-vs-many: ${warnings[0]}`);
+  console.log('Shared loader and Fable v2 on both sides of 1-vs-many checked');
+}
+
 console.log(fails ? `\n${fails} CHECK(S) FAILED` : '\nALL CHECKS PASSED');
 process.exit(fails ? 1 : 0);
