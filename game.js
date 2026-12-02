@@ -53,10 +53,10 @@ function applyLayout(wide) {
     TOT_Y = 52 + FRAME_W + 12;                      // MATCH TOTAL row
     VH = TOT_Y + 56;                                // canvas height
   } else {
-    PLAY_OX = 20 + WIDE_PAD - INNER.x0; PLAY_OY = 46 + WIDE_PAD - INNER.y0;
+    PLAY_OX = 20 + WIDE_PAD - INNER.x0; PLAY_OY = 70 + WIDE_PAD - INNER.y0;
     PANEL_X = 20 + BOARD_W + 2 * WIDE_PAD + 16;
     CANVAS_W = PANEL_X + 327 + 20;
-    TOT_Y = 46 + BOARD_H + 2 * WIDE_PAD + 8;
+    TOT_Y = 70 + BOARD_H + 2 * WIDE_PAD + 8;
     VH = TOT_Y + 56;
   }
   // menus / pause / results use fixed 965×644 (results 965×700) layouts, centred and shrunk if needed
@@ -1419,26 +1419,38 @@ function drawIntent(t) {
     ctx.beginPath(); ctx.arc(t.x + c * 22, t.y + s * 22, 6, 0, Math.PI * 2); ctx.fill(); ctx.restore();
   }
 }
-// kill feed, top-right inside the board; entries fade after 6 s
+// kill feed, dedicated strip above the board (outside the maze so it never covers gameplay); entries fade after 6 s
 function renderKillFeed() {
-  const items = (R.feed || []).filter(e => R.time - e.t < 6).slice(-5);
-  let y = INNER.y0 + 10;
+  const items = (R.feed || []).filter(e => R.time - e.t < 6).slice(-6).reverse();
+  if (!items.length) return;
+  const x0 = PLAY_OX + INNER.x0, x1 = PLAY_OX + INNER.x1;
+  const maxRows = LAYOUT === 'wide' ? 1 : 2;
+  const pillH = 20, gapX = 8, gapY = 4;
+  let x = x0, y = LAYOUT === 'wide' ? 45 : 41, row = 0;
   for (const e of items) {
     const alpha = Math.min(1, (6 - (R.time - e.t)) / 1);
     const parts = e.self || !e.killer
       ? [[G.names[e.victim], playerColor(e.victim), true], [' ' + e.how, INK, false]]
       : [[G.names[e.killer], playerColor(e.killer), true], [' ➜ ', INK, false], [G.names[e.victim], playerColor(e.victim), true], [`  ${e.how}`, MUTED, false]];
-    ctx.save(); ctx.globalAlpha = alpha;
     let wsum = 0;
-    const ws = parts.map(([txt, , bold]) => { ctx.font = `${bold ? '600 ' : ''}13px ${UI}`; const m = ctx.measureText(txt); const w = (m && m.width) || txt.length * 7; wsum += w; return w; });
-    let x = INNER.x1 - 10 - wsum;
-    ctx.fillStyle = 'rgba(255,255,255,0.85)'; ctx.fillRect(x - 8, y - 2, wsum + 16, 22);
+    const ws = parts.map(([txt, , bold]) => { ctx.font = `${bold ? '600 ' : ''}11.5px ${UI}`; const m = ctx.measureText(txt); const w = (m && m.width) || txt.length * 6.5; wsum += w; return w; });
+    const pw = wsum + 14;
+    if (x > x0 && x + pw > x1) {
+      row++;
+      if (row >= maxRows) break;
+      x = x0;
+      y += pillH + gapY;
+    }
+    ctx.save(); ctx.globalAlpha = alpha;
+    ctx.fillStyle = '#f3f4f6'; ctx.strokeStyle = '#e5e7eb'; ctx.lineWidth = 1;
+    rrect(x, y, pw, pillH, 5); ctx.fill(); ctx.stroke();
+    let tx = x + 7;
     parts.forEach(([txt, col, bold], i) => {
-      ctx.font = `${bold ? '600 ' : ''}13px ${UI}`; ctx.textAlign = 'left'; ctx.textBaseline = 'top';
-      ctx.fillStyle = Array.isArray(col) ? nameColor(col) : col; ctx.fillText(txt, x, y + 2); x += ws[i];
+      ctx.font = `${bold ? '600 ' : ''}11.5px ${UI}`; ctx.textAlign = 'left'; ctx.textBaseline = 'middle';
+      ctx.fillStyle = Array.isArray(col) ? nameColor(col) : col; ctx.fillText(txt, tx, y + pillH / 2 + 0.5); tx += ws[i];
     });
     ctx.restore();
-    y += 25;
+    x += pw + gapX;
   }
 }
 function renderBoard() {
@@ -1512,7 +1524,6 @@ function renderBoard() {
     seg(x - 13, y, x - 4, y); seg(x + 4, y, x + 13, y); seg(x, y - 13, x, y - 4); seg(x, y + 4, x, y + 13);
     ctx.restore();
   }
-  renderKillFeed();
   ctx.restore();
 }
 
@@ -1656,6 +1667,7 @@ function renderTotals() {
 
 function renderPlay() {
   renderHeader();
+  renderKillFeed();
   renderBoard();
   renderScorePanel();
   renderTotals();
@@ -1714,35 +1726,34 @@ function renderResults() {
 }
 
 // 1–8 Player, spread evenly
-// big button under the player counts: opens the 1-vs-many page (versus.html), which also has the normal free-for-all
-const VS_BUTTON = { x: W / 2 - 130, y: 505, w: 260, h: 46 };
+// single centered start button on the title screen: opens the unified match setup lobby (versus.html)
+const VS_BUTTON = { x: W / 2 - 120, y: 465, w: 240, h: 54 };
 function renderVsButton() {
   const b = VS_BUTTON, hot = G.vsHover;
   ctx.save();
   ctx.fillStyle = hot ? '#1f5f23' : '#2e7d32';
-  ctx.beginPath(); ctx.roundRect ? ctx.roundRect(b.x, b.y, b.w, b.h, 10) : ctx.rect(b.x, b.y, b.w, b.h); ctx.fill();
+  ctx.beginPath(); ctx.roundRect ? ctx.roundRect(b.x, b.y, b.w, b.h, 12) : ctx.rect(b.x, b.y, b.w, b.h); ctx.fill();
   ctx.restore();
-  uiText('1 打多模式  ▶', b.x + b.w / 2, b.y + 30, hot ? 21 : 20, '#fff', 'center', 'alphabetic', 'bold');
+  uiText('开始对战  ▶', b.x + b.w / 2, b.y + 34, hot ? 22 : 21, '#fff', 'center', 'alphabetic', 'bold');
 }
 const MENU_ITEMS = SLOTS.map((n, i) => [W * (i + 0.5) / MAX_PLAYERS, 449, n]);
 const MENU_HIT = Math.min(90, W / MAX_PLAYERS / 2 - 2);
 function renderTitle(sub) {
-  uiText('LLM TANK ARENA', W / 2, 150, 52, INK, 'center', 'alphabetic', 'bold');
-  uiText(sub, W / 2, 192, 17, MUTED, 'center');
+  uiText('LLM TANK ARENA', W / 2, 155, 52, INK, 'center', 'alphabetic', 'bold');
+  uiText(sub, W / 2, 198, 17, MUTED, 'center');
 }
 function renderMenu() {
   renderTitle('大模型坦克擂台 · 每辆坦克都由一个大模型写的 AI 驾驶');
   const cols = contestants().map(n => AI_TANK_COLOR[n]).filter(Boolean);
   for (let i = 0; i < MAX_PLAYERS; i++) {
     const k = i - (MAX_PLAYERS - 1) / 2;
-    ctx.save(); ctx.translate(W / 2 + k * 100, 310); ctx.scale(2.2, 2.2); ctx.rotate((-90 + k * 8) * DEG);
+    ctx.save(); ctx.translate(W / 2 + k * 100, 330); ctx.scale(2.2, 2.2); ctx.rotate((-90 + k * 8) * DEG);
     drawTankBody(cols[i] || COLORS[i + 1], 'Default', 0);
     ctx.restore();
   }
-  MENU_ITEMS.forEach(([x, y, n], i) => text(`${n} Player`, x, y, G.menuSel === i ? 23 : 20, 'rgb(60,60,60)', 'center', 'middle'));
   renderVsButton();
-  text('比赛结果只反映这些 AI 在本游戏里的表现，不代表大语言模型综合能力。', W / 2, 600, 10, 'rgb(110,110,110)', 'center');
-  text(`作者抖音号：${DOUYIN}`, W / 2, 622, 11, 'rgb(90,90,90)', 'center');
+  text('比赛结果只反映这些 AI 在本游戏里的表现，不代表大语言模型综合能力。', W / 2, 595, 10, 'rgb(110,110,110)', 'center');
+  text(`作者抖音号：${DOUYIN}`, W / 2, 617, 11, 'rgb(90,90,90)', 'center');
 }
 const KEYNAME = { 37: '←', 38: '↑', 39: '→', 40: '↓', 96: '0', 100: '4', 101: '5', 102: '6', 104: '8', 17: 'Ctrl' };
 const keyName = c => KEYNAME[c] || String.fromCharCode(c);
@@ -1752,6 +1763,7 @@ function roundButtons() {
 }
 const allReady = () => Object.keys(G.ready).length >= G.mode;
 const startButton = () => ({ x: W - 175, y: 566, w: 150, h: 44 });
+const CONTROLS_IMPORT_BOX = { x: W - 175, y: 516, w: 150, h: 34 };
 function powerupButtons() {
   return [true, false].map((on, i) => ({ on, x: 426 + i * 62, y: 578, w: 54, h: 24 }));
 }
@@ -1776,11 +1788,11 @@ function cycleScheme(id, step) {
 // and the Human/AI selector (seats 5–7 are AI-only, see SEAT_SCHEME).
 function controlsLayout(mode) {
   if (!controlsLayout[mode]) {
-    const n = Math.max(mode, 2), items = [], colW = Math.min(186, Math.floor((W - 12) / n)), x0 = (W - n * colW) / 2 + 6;
+    const n = Math.max(mode, 2), items = [], colW = Math.min(186, Math.floor((W - 8) / n)), x0 = (W - n * colW) / 2 + 4;
     for (let id = 1; id <= n; id++) {
       const x = x0 + (id - 1) * colW;
       items.push({ kind: 'swatch', player: id, x: x + 4, y: 335, w: 32, h: 25 });
-      items.push({ kind: 'name', player: id, x, y: 370, w: colW - 12, h: 22 });
+      items.push({ kind: 'name', player: id, x, y: 370, w: colW - 8, h: 22 });
     }
     controlsLayout[mode] = items;
   }
@@ -1846,20 +1858,44 @@ function ctrlMenuRows() {
   // 1 player: seat 1 is the human, seat 2 any contest AI (not the example bot)
   const names = G.mode === 1 ? (m.player === 1 ? ['human'] : aiNames().filter(n => n !== 'chaser'))
     : [...(humanSeat(m.player) ? ['human'] : []), ...aiNames()];
-  return names.map((name, i) => ({ name, x: m.x, y: m.y + i * CTRL_ROW, w: m.w, h: CTRL_ROW }));
+  const pad = 12;
+  const maxDown = Math.max(1, Math.floor((H - pad - m.y) / CTRL_ROW));
+  const maxFull = Math.max(1, Math.floor((H - pad * 2) / CTRL_ROW));
+  const colW = Math.max(m.w, 126);
+  // If the list fits below the trigger, open downward; otherwise flip upward or split into columns so nothing clips off-canvas.
+  if (names.length <= maxDown) {
+    const x = clamp(m.x, pad, W - pad - colW);
+    return names.map((name, i) => ({ name, x, y: m.y + i * CTRL_ROW, w: colW, h: CTRL_ROW }));
+  }
+  const cols = names.length <= maxFull ? 1 : Math.ceil(names.length / maxFull);
+  const perCol = Math.ceil(names.length / cols);
+  const totalW = cols * colW, totalH = perCol * CTRL_ROW;
+  const x0 = clamp(m.x, pad, W - pad - totalW);
+  const y0 = clamp(m.y - totalH - 20, pad, H - pad - totalH);
+  return names.map((name, i) => ({
+    name,
+    x: x0 + Math.floor(i / perCol) * colW,
+    y: y0 + (i % perCol) * CTRL_ROW,
+    w: colW,
+    h: CTRL_ROW,
+  }));
 }
 function renderCtrlMenu() {
   const rows = ctrlMenuRows();
   if (!rows.length) return;
-  const m = G.ctrlMenu, h = rows.length * CTRL_ROW;
-  ctx.fillStyle = 'rgba(0,0,0,0.18)'; ctx.fillRect(m.x + 3, m.y + 3, m.w, h);
+  const m = G.ctrlMenu;
+  const x0 = Math.min(...rows.map(r => r.x)), y0 = Math.min(...rows.map(r => r.y));
+  const x1 = Math.max(...rows.map(r => r.x + r.w)), y1 = Math.max(...rows.map(r => r.y + r.h));
+  const bw = x1 - x0, bh = y1 - y0;
+  ctx.fillStyle = 'rgba(0,0,0,0.18)'; ctx.fillRect(x0 + 3, y0 + 3, bw, bh);
+  ctx.fillStyle = '#fff'; ctx.fillRect(x0, y0, bw, bh);
   for (const r of rows) {
     const cur = G.controllers[m.player] === r.name, hover = G.ctrlHover === r.name;
     ctx.fillStyle = cur ? 'rgb(60,60,60)' : hover ? '#e8e8e8' : '#fff';
     ctx.fillRect(r.x, r.y, r.w, r.h);
-    text(r.name === 'human' ? 'Human' : `AI: ${aiLabel(r.name)}`, r.x + 12, r.y + r.h / 2, 11, cur ? '#fff' : 'rgb(40,40,40)', 'left', 'middle');
+    text(r.name === 'human' ? 'Human' : `AI: ${aiLabel(r.name)}`, r.x + 10, r.y + r.h / 2, 11, cur ? '#fff' : 'rgb(40,40,40)', 'left', 'middle');
   }
-  ctx.strokeStyle = 'rgb(120,120,120)'; ctx.lineWidth = 1; ctx.strokeRect(m.x + 0.5, m.y + 0.5, m.w - 1, h - 1);
+  ctx.strokeStyle = 'rgb(120,120,120)'; ctx.lineWidth = 1; ctx.strokeRect(x0 + 0.5, y0 + 0.5, bw - 1, bh - 1);
 }
 // setup page: tank previews, keys, name boxes, colour swatches, Human/AI selectors and match options
 function renderControls() {
@@ -1894,8 +1930,16 @@ function renderControls() {
       const b = ctrlBox(it), ai = isAISlot(it.player);
       ctx.fillStyle = ai ? 'rgb(60,60,60)' : '#f4f4f4'; ctx.fillRect(b.x, b.y, b.w, b.h);
       ctx.strokeStyle = 'rgb(150,150,150)'; ctx.strokeRect(b.x + 0.5, b.y + 0.5, b.w - 1, b.h - 1);
-      text(ai ? `${b.w > 130 ? 'AI: ' : ''}${aiLabel(G.controllers[it.player])}` : 'Human', b.x + (b.w - 16) / 2 + 2, b.y + b.h / 2, 10, ai ? '#fff' : 'rgb(60,60,60)', 'center', 'middle');
-      text('▼', b.x + b.w - 10, b.y + b.h / 2, 9, ai ? '#fff' : 'rgb(120,120,120)', 'center', 'middle');
+      const label = ai ? `${b.w > 130 ? 'AI: ' : ''}${aiLabel(G.controllers[it.player])}` : 'Human';
+      const maxLabelW = b.w - 22;
+      let sz = 10;
+      for (; sz > 7.5; sz -= 0.5) {
+        ctx.font = `${sz}px ${UI}`;
+        const m = ctx.measureText(label);
+        if (!m || m.width <= maxLabelW) break;
+      }
+      text(label, b.x + (b.w - 16) / 2 + 2, b.y + b.h / 2, sz, ai ? '#fff' : 'rgb(60,60,60)', 'center', 'middle');
+      text('▼', b.x + b.w - 9, b.y + b.h / 2, 8.5, ai ? '#fff' : 'rgb(120,120,120)', 'center', 'middle');
     }
   }
   text('Click START or press Enter', W / 2, 452, 16, 'rgb(60,60,60)', 'center');
@@ -1986,11 +2030,10 @@ function editColor(id) {
 }
 const inBox = (x, y, it) => x >= it.x && x <= it.x + it.w && y >= it.y && y <= it.y + it.h;
 function handleClick(x, y) {
-  x -= MENU_OX;                           // menus use 965×644 layout coordinates
-  const my = y - MENU_OY;
+  x = (x - MENU_OX) / MENU_S;             // menus use 965×644 layout coordinates
+  const my = (y - MENU_OY) / MENU_S;
   if (G.screen === 'menu') {
     if (inBox(x, my, VS_BUTTON)) { if (typeof location !== 'undefined') location.href = 'versus.html'; return; }
-    MENU_ITEMS.forEach(([cx, cy, n]) => { if (Math.abs(x - cx) < MENU_HIT && Math.abs(my - cy) < 40) { play('hover'); chooseMode(n); } });
   } else if (G.screen === 'controls') {
     if (G.ctrlMenu) {                     // an open dropdown takes the click
       const row = ctrlMenuRows().find(r => inBox(x, my, r));
@@ -2018,13 +2061,16 @@ function handleClick(x, y) {
   }
 }
 function handleHover(x, y) {
-  x -= MENU_OX;
-  const my = y - MENU_OY;
-  const items = G.screen === 'menu' ? MENU_ITEMS : [];
-  const sel = items.findIndex(([cx, cy]) => Math.abs(x - cx) < MENU_HIT && Math.abs(my - cy) < 40);
-  if (sel !== G.menuSel && sel >= 0) play('hover');
-  G.menuSel = sel;
-  G.vsHover = G.screen === 'menu' && inBox(x, my, VS_BUTTON);
+  x = (x - MENU_OX) / MENU_S;
+  const my = (y - MENU_OY) / MENU_S;
+  G.menuSel = -1;
+  const vsHot = G.screen === 'menu' && inBox(x, my, VS_BUTTON);
+  if (vsHot && !G.vsHover) play('hover');
+  G.vsHover = vsHot;
+  if (typeof document !== 'undefined' && document.getElementById) {
+    const cv = document.getElementById('game');
+    if (cv) cv.style.cursor = vsHot ? 'pointer' : '';
+  }
   const row = G.screen === 'controls' ? ctrlMenuRows().find(r => inBox(x, my, r)) : null;
   G.ctrlHover = row ? row.name : null;
 }
@@ -2032,7 +2078,9 @@ function handleHover(x, y) {
 const SPEEDS = [1, 0.9, 0.8, 0.7, 0.6, 0.5, 0.25, 0.1];   // playback speeds for watching (keys [ and ])
 function frame(dt) {
   G.time += dt;
-  if (G.screen === 'controls') {
+  if (G.screen === 'menu') {
+    if (G.keysPressed[13] && !G.onMenu && typeof location !== 'undefined') location.href = 'versus.html';
+  } else if (G.screen === 'controls') {
     // the match waits for START / Enter once everyone is ready
     if (allReady() && G.keysPressed[13] && !G.ctrlMenu) startGame();
   } else if (G.screen === 'play') {
@@ -2073,6 +2121,7 @@ function render() {
   if (G.screen === 'play') return renderPlay();
   if (G.screen === 'results') return renderResults();
   ctx.translate(MENU_OX, MENU_OY);
+  ctx.scale(MENU_S, MENU_S);
   if (G.screen === 'loading') text('Loading…', W / 2, H / 2, 24, 'rgb(60,60,60)', 'center', 'middle');
   else if (G.screen === 'menu') renderMenu();
   else if (G.screen === 'controls') renderControls();
@@ -2127,13 +2176,24 @@ function boot() {
   // draw at the real screen resolution instead of stretching a 965×700 bitmap:
   // the canvas backing store follows the on-screen size × devicePixelRatio, and render() scales by RS
   const fit = () => {
-    const s = Math.min(window.innerWidth / CANVAS_W, window.innerHeight / VH);
-    canvas.style.width = CANVAS_W * s + 'px'; canvas.style.height = VH * s + 'px';
+    const vv = window.visualViewport;
+    const vw = vv ? vv.width : window.innerWidth;
+    const vh = vv ? vv.height : window.innerHeight;
+    const pad = Math.min(vw, vh) >= 600 ? 6 : 0;
+    const availW = Math.max(160, vw - pad * 2);
+    const availH = Math.max(160, vh - pad * 2);
+    const s = Math.min(availW / CANVAS_W, availH / VH);
+    canvas.style.width = Math.floor(CANVAS_W * s) + 'px';
+    canvas.style.height = Math.floor(VH * s) + 'px';
     RS = Math.min(4, s * (window.devicePixelRatio || 1));
     canvas.width = Math.round(CANVAS_W * RS); canvas.height = Math.round(VH * RS);
     render();
+    window.dispatchEvent(new Event('tt-layout'));
   };
-  window.addEventListener('resize', fit); onLayout = fit; fit();
+  window.addEventListener('resize', fit);
+  window.addEventListener('orientationchange', fit);
+  if (window.visualViewport) window.visualViewport.addEventListener('resize', fit);
+  onLayout = fit; fit();
   const toGame = e => { const r = canvas.getBoundingClientRect(); return [(e.clientX - r.left) * CANVAS_W / r.width, (e.clientY - r.top) * VH / r.height]; };
   const toBoard = e => { const [x, y] = toGame(e); G.mouse.x = x - PLAY_OX; G.mouse.y = y - PLAY_OY; G.mouse.seen = true; };
   canvas.addEventListener('mousemove', e => { handleHover(...toGame(e)); toBoard(e); });
@@ -2194,7 +2254,8 @@ return {
   G, get R() { return R; }, set ctx(v) { ctx = v; }, pickMaze,
   genMaze, buildWalls, startRound, update, render, frame, fire, chooseMode, startGame, setWeapon,
   spawnPowerup, SCHEMES, BULLETS, POWERUP_WEAPON, tankById, renderPause, separateTanks, handleClick,
-  get INNER() { return INNER; }, TILE, BX, BY, get MENU_OX() { return MENU_OX; }, get MENU_OY() { return MENU_OY; },
+  get INNER() { return INNER; }, TILE, BX, BY, get MENU_OX() { return MENU_OX; }, get MENU_OY() { return MENU_OY; }, get MENU_S() { return MENU_S; },
+  CONTROLS_IMPORT_BOX,
   get CANVAS_W() { return CANVAS_W; }, get VH() { return VH; }, get COLS() { return COLS; }, get ROWS() { return ROWS; }, get LAYOUT() { return LAYOUT; }, applyLayout,
   registerAI, observe, CONTROLLERS, aiLineup, setController, aiLabel, contestants, goMenu, respawnTank,
   get MAX_PLAYERS() { return MAX_PLAYERS; },
