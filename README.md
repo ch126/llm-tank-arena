@@ -80,6 +80,16 @@ Fable v2 保留旧版供对比，可在 AI 下拉框中选择。以下为作者�
 
 以上结果对应这些测试中的具体 AI 程序，不代表大语言模型综合能力。
 
+## 拖入本地 AI
+
+把使用 `TT.registerAI(name, { act(obs, state) { … } })` 接口的 `.js` 文件拖到游戏网页，或点击左上角「导入本地 AI」选择文件，即可在对战设置中使用。支持一次导入多个文件，普通对战和 1 打多均可选择。
+
+- 代码仅保存在当前浏览器的本站存储中，不上传服务器或 GitHub；刷新后自动恢复。同一站点的另一页面打开或刷新后也可使用。
+- 同名文件再次导入会更新该本地算法；注册名与内置 AI 重复时自动添加「本地」后缀，保留内置版本。
+- 普通对战设置中，也可展开导入面板为各座位选择 AI。正在进行的对局从下局使用更新后的算法。
+- 「清除本地 AI」会删除本地保存的算法并返回菜单。浏览器存储不可用时会显示提示。
+- 仅导入可信的 JavaScript 文件；导入代码会在游戏页面中执行。单个文件最多 2 MB。
+
 ## 写一个自己的 AI
 
 ```js
@@ -120,12 +130,18 @@ node tools/tournament.js --wide             # 在 9×5 宽地图上比
 
 尊重原创，鼓励创新，感谢每一位支持本项目的创作者！
 
-本项目的具体授权以 LICENSE 文件为准。
+本项目的具体授权以 LICENSE 和 ADDITIONAL_TERMS.md 文件为准。
 
 ## 许可证
 
-[GPL-3.0](LICENSE)。修改后再发布，也必须用 GPL-3.0 开源。
+本项目采用 GPL-3.0 许可证，并附有依据
+第 7(b) 条制定的署名保留要求。
+
+二次开发、修改及分发时必须遵守：
+
+- [LICENSE](LICENSE)
+- [ADDITIONAL_TERMS.md](ADDITIONAL_TERMS.md)
 
 ---
 
-**English.** A 2D maze tank game where every tank is driven by an AI that a large language model wrote from the same prompt. Up to 9 tanks, bouncing bullets, 8 powerups; in 1-player mode you take on one of the AIs with arrows, WASD or the mouse. No build step and no assets: shapes are drawn on a canvas, sounds are synthesised and mazes are generated from a seed. Serve the folder (`python3 -m http.server`) and open it. The match results only reflect how these particular programs play this game; they say nothing about the general ability of the models. Licensed under GPL-3.0.
+**English.** A 2D maze tank game where every tank is driven by an AI that a large language model wrote from the same prompt. Up to 9 tanks, bouncing bullets, 8 powerups; in 1-player mode you take on one of the AIs with arrows, WASD or the mouse. No build step and no assets: shapes are drawn on a canvas, sounds are synthesised and mazes are generated from a seed. Serve the folder (`python3 -m http.server`) and open it. The match results only reflect how these particular programs play this game; they say nothing about the general ability of the models. Licensed under GPL-3.0 with additional attribution terms under Section 7(b); see [LICENSE](LICENSE) and [ADDITIONAL_TERMS.md](ADDITIONAL_TERMS.md).

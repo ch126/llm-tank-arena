@@ -1,3 +1,12 @@
+/*
+ * SPDX-License-Identifier: GPL-3.0-only
+ * Original Author: ch126
+ * Douyin: 20989472016
+ * https://github.com/ch126/llm-tank-arena
+ *
+ * Additional attribution terms under GPL-3.0
+ * Section 7(b): see ADDITIONAL_TERMS.md.
+ */
 /* LLM Tank Arena — a 2D maze tank game whose tanks are driven by AIs written by large language models.
  *
  * Everything on screen is drawn with canvas shapes, the sound effects are synthesised with WebAudio

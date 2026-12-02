@@ -1,4 +1,13 @@
 <!doctype html>
+<!--
+SPDX-License-Identifier: GPL-3.0-only
+Original Author: ch126
+Douyin: 20989472016
+https://github.com/ch126/llm-tank-arena
+
+Additional attribution terms under GPL-3.0
+Section 7(b): see ADDITIONAL_TERMS.md.
+-->
 <html lang="zh-CN">
 <head>
 <meta charset="utf-8">
@@ -162,7 +171,9 @@
   $('start').onclick = start;
   window.addEventListener('keydown', e => { if ($('setup').classList.contains('open') && e.key === 'Enter') { e.preventDefault(); start(); } });
   G.onMenu = () => { draw(); $('setup').classList.add('open'); };
+  window.addEventListener('tt-ai-imported', () => { if ($('setup').classList.contains('open')) draw(); });
 })();
 </script>
+<script src="ai-import.js"></script>
 </body>
 </html>
