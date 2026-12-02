@@ -11,7 +11,7 @@
  * 4. 开火：每帧模拟"本帧转完、走完之后"真正会射出的那颗子弹；只要炮口不在墙里、按预判能命中敌人、
  *    并且未来 4 秒内不会弹回自己的位置，就按下开火（实测：持续的压制火力比省子弹赢得多）。
  *    敌人在一组躲避动作下逃不掉的"必杀"机会，则只要求 1 秒内不弹回自己。
- * 5. 寻路：格子图 BFS（按 obs.cols/rows 动态建图）接近目标；多人混战前期保守，人少了再出击。
+ * 5. 寻路：格子图 BFS（按 obs.cols/rows 动态建图）接近目标。
  * 6. 道具：激光对准最近敌人蓄力；追踪导弹保证敌人比自己离导弹近；遥控导弹沿 BFS 路线操控；
  *    破片弹靠近敌人再引爆；地雷/拆墙尽快用掉换回普通子弹。
  * v2 相对 fable.js 的改动（均经对战对照确认）：
@@ -21,6 +21,7 @@
  *   - 追踪导弹：发射条件收紧，并且任何追踪导弹在飞时都保证有别的坦克比自己离它近得多；
  *   - 自弹限额：开火前把子弹整个寿命（约 10 秒）模拟完，会绕回自己身边 70px 内的子弹同时最多 3 颗
  *     （场上 ≥4 辆坦克时 2 颗，单挑时 8 颗）；不回来的子弹不受限，必杀机会不受限；
+ *   - 去掉了 v1 混战前期"守株待兔"的逻辑：实测从头主动找人赢得更多、超时平局更少；
  *   - 躲避：动作库全灭时改用集束搜索（每 6 帧可换动作）找曲折路线，找到后锁定执行。
  * 7. 卡住检测、按键边沿处理（换向/撞墙后松一帧再按，立刻回到满速）；
  *    撞墙后实际移动方向会变成反弹方向再慢慢回正，逐帧跟踪它，保证贴墙时的躲弹模拟和引擎一致。
@@ -816,7 +817,6 @@
     let goal = { k: 'hold' };
     des.mv = 0; des.tr = 0;
     let navC = -1, navX = 0, navY = 0, allowRev = false;
-    const cautious = nAlive >= 4 && obs.time < 50;       // 混战前期：不主动找人，守株待兔
     const wpn = me.weapon;
 
     // 想捡的道具
@@ -930,13 +930,9 @@
     if (!fleeFrom) {
       if (special && aimAng !== null) { /* 由特殊武器决定朝向 */ }
       else if (pu) { navC = cellOf(W, pu.x, pu.y); navX = pu.x; navY = pu.y; dbg.note = '捡道具 ' + pu.weapon; }
-      else if (sol >= 0 && solK <= (wpn === 'GatlingGun' ? 55 : rcE ? 240 : cautious ? 80 : 180) && canShoot) { aimAng = solAng; dbg.note = '瞄准' + (solK > 40 ? '（反弹/远射）' : ''); dbg.target = st.scId[sol]; }
-      else if (tgt && (!cautious || rcE) && tgt.pd < 999) { navC = cellOf(W, tgt.x, tgt.y); navX = tgt.x; navY = tgt.y; dbg.note = '接近目标'; dbg.target = tgt.id; }
-      else if (tgt && cautious) {
-        // 守株待兔：炮口对着最近敌人过来的方向
-        if (tgt.pd < 999 && wayTo(W, me, cellOf(W, tgt.x, tgt.y), tgt.x, tgt.y, wp, null)) aimAng = Math.atan2(wp.y - me.y, wp.x - me.x) / DEG;
-        dbg.note = '观望'; dbg.target = tgt.id;
-      } else if (tgt) { aimAng = Math.atan2(tgt.y - me.y, tgt.x - me.x) / DEG; dbg.note = '够不着'; }
+      else if (sol >= 0 && solK <= (wpn === 'GatlingGun' ? 55 : rcE ? 240 : 180) && canShoot) { aimAng = solAng; dbg.note = '瞄准' + (solK > 40 ? '（反弹/远射）' : ''); dbg.target = st.scId[sol]; }
+      else if (tgt && tgt.pd < 999) { navC = cellOf(W, tgt.x, tgt.y); navX = tgt.x; navY = tgt.y; dbg.note = '接近目标'; dbg.target = tgt.id; }
+      else if (tgt) { aimAng = Math.atan2(tgt.y - me.y, tgt.x - me.x) / DEG; dbg.note = '够不着'; }
     }
 
     if (navC >= 0) {
